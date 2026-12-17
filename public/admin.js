@@ -19,6 +19,7 @@ function login() {
 
 async function load() {
   clearInterval(poll);
+  $('#print')?.remove();
   $('#nav').innerHTML = '<button class="alt" id="n1">Đề thi</button><button class="alt" id="n2">Lớp học</button><button class="alt" id="n4">Tài liệu ôn tập</button><button class="alt" id="n3">Thoát</button>';
   $('#n4').onclick = guard(lessons);
   $('#n1').onclick = guard(home); $('#n2').onclick = guard(classes);
@@ -194,7 +195,7 @@ async function classes() {
 async function results(id) {
   clearInterval(poll);
   const exam = data.exams.find(e => e.id === id);
-  app.innerHTML = `<div class="card"><h2>${esc(exam.title)}</h2><button id="ref">Làm mới</button><button class="alt" id="exp">Xuất Excel</button><button class="red" id="clr">Xoá toàn bộ kết quả</button><p class="muted" id="sum"></p><div id="tbl"></div></div>
+  app.innerHTML = `<div class="card"><h2>${esc(exam.title)}</h2><button id="ref">Làm mới</button><button id="pdfAll">Lưu PDF các bài đã nộp</button><button class="alt" id="exp">Xuất Excel</button><button class="red" id="clr">Xoá toàn bộ kết quả</button><p class="muted" id="sum"></p><div id="tbl"></div></div>
     <div class="card ${exam.monitor ? '' : 'hide'}"><h3>Màn hình đang thi (ảnh mới sau khoảng 45 giây)</h3><p><button class="alt" id="pgPrev">← Trang trước</button> <b id="pgInfo"></b> <button class="alt" id="pgNext">Trang sau →</button></p><div class="shots" id="shots"></div></div>`;
   let rows = [], busy = false, page = 0;
   const turn = d => guard(async () => { page += d; await refresh(); });
@@ -206,8 +207,10 @@ async function results(id) {
       const roster = Object.entries(data.classes).filter(([c]) => !exam.classes.length || exam.classes.includes(c)).flatMap(([c, l]) => l.map(s => ({ ...s, cls: c })));
       const missing = roster.filter(s => !rows.some(r => r.cls === s.cls && r.code === s.code));
       $('#sum').textContent = `Đã nộp ${rows.filter(r => r.submittedAt).length} · Đang làm ${rows.filter(r => !r.submittedAt).length} · Chưa vào ${missing.length}` + (missing.length && missing.length <= 30 ? ': ' + missing.map(s => `${s.name} (${s.cls})`).join(', ') : '');
-      $('#tbl').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ tên</th><th>Đã làm</th><th>Điểm</th><th>Rời màn hình</th><th>Máy</th><th></th></tr>${rows.map(r => `<tr><td>${esc(r.cls)}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${r.answered}/${r.total}</td><td>${r.score ?? 'đang làm'}</td><td class="${r.violations ? 'err' : ''}">${r.violations}</td><td>${r.phone ? '📱 ' : '💻 '}${esc(r.device)}</td>
-        <td>${r.submittedAt ? '' : `<button data-f="${r.id}">Thu bài</button>`}<button class="alt" data-r="${r.id}">Cho thi lại</button></td></tr>`).join('')}</table>`;
+      $('#tbl').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ tên</th><th>Đã làm</th><th>Điểm</th><th>Rời màn hình</th><th>Máy</th><th></th></tr>${rows.map(r => `<tr><td>${esc(r.cls)}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${r.answered}/${r.total}</td><td>${r.score ?? 'đang làm'}${r.edited ? ' <i title="Giáo viên đã chỉnh sửa">✏️</i>' : ''}</td><td class="${r.violations ? 'err' : ''}">${r.violations}</td><td>${r.phone ? '📱 ' : '💻 '}${esc(r.device)}</td>
+        <td>${r.submittedAt ? `<button data-v="${r.id}">Xem / Sửa</button><button data-p="${r.id}">PDF</button>` : `<button data-f="${r.id}">Thu bài</button>`}<button class="alt" data-r="${r.id}">Cho thi lại</button></td></tr>`).join('')}</table>`;
+      $('#tbl').querySelectorAll('[data-v]').forEach(b => b.onclick = guard(() => paper(id, b.dataset.v)));
+      $('#tbl').querySelectorAll('[data-p]').forEach(b => b.onclick = guard(() => printPapers(id, [b.dataset.p])));
       $('#tbl').querySelectorAll('[data-f]').forEach(b => b.onclick = guard(async () => { await call('forceSubmit', { id, attemptId: b.dataset.f }); await refresh(); }));
       $('#tbl').querySelectorAll('[data-r]').forEach(b => b.onclick = guard(async () => { if (confirm('Xoá bài này và cho thi lại?')) { await call('allowRetake', { id, attemptId: b.dataset.r }); await refresh(); } }));
       const all = rows.filter(r => !r.submittedAt), pages = Math.max(1, Math.ceil(all.length / 30));
@@ -222,6 +225,11 @@ async function results(id) {
     } finally { busy = false; }
   };
   $('#ref').onclick = guard(refresh);
+  $('#pdfAll').onclick = guard(async () => {
+    const done = rows.filter(r => r.submittedAt).map(r => r.id);
+    if (!done.length) return alert('Chưa có bài nào đã nộp.');
+    await printPapers(id, done);
+  });
   $('#pgPrev').onclick = turn(-1); $('#pgNext').onclick = turn(1);
   $('#exp').onclick = () => sheet(rows.map(r => ({ 'Lớp': r.cls, 'Mã HS': r.code, 'Họ và tên': r.name, 'Điểm': r.score ?? '', 'Rời màn hình': r.violations, 'Nộp lúc': r.submittedAt ? new Date(r.submittedAt).toLocaleString('vi') : '' })), 'ket-qua.xlsx');
   $('#clr').onclick = guard(async () => { if (confirm('Xoá toàn bộ bài làm của đề này?')) { await call('clearResults', { id }); await refresh(); } });
@@ -277,6 +285,70 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     $('#preview').innerHTML = lessonView(l); mathify($('#preview'));
   };
   $('#save').onclick = guard(async () => { await call('saveLesson', { lesson: read() }); await lessons(); });
+}
+
+const when = t => new Date(t).toLocaleString('vi');
+
+function paperHtml(d, p) {
+  const answers = p.review.map(q => {
+    let body;
+    if (q.type === 'mc') body = q.opts.map((o, i) => `<div class="opt ${i === q.correct ? 'ok' : i === q.chosen ? 'bad' : ''}">${i === q.chosen ? '●' : '○'} <b>${'ABCD'[i]}.</b> <span>${rich(o, d.images)}</span>${i === q.correct ? ' <b>✓ đáp án đúng</b>' : ''}</div>`).join('') + (q.chosen === null ? '<i>Không trả lời</i>' : '');
+    else if (q.type === 'tf') body = q.items.map((t, i) => { const c = q.chosen?.[i]; return `<div class="opt ${c === q.correct[i] ? 'ok' : 'bad'}"><b>${'abcd'[i]})</b> <span>${rich(t, d.images)}</span> — Học sinh: <b>${c === true ? 'Đúng' : c === false ? 'Sai' : 'bỏ trống'}</b> · Đáp án: ${q.correct[i] ? 'Đúng' : 'Sai'}</div>`; }).join('');
+    else body = `<div class="opt">Học sinh trả lời: <b>${esc(q.chosen || 'bỏ trống')}</b> · Đáp án: <b>${esc(q.correct)}</b></div>`;
+    return body;
+  });
+  return `<article class="paper"><h2>BÀI LÀM: ${esc(d.title)}</h2>
+    <p>Họ và tên: <b>${esc(p.name)}</b> · Lớp: <b>${esc(p.cls)}</b> · Mã HS: ${esc(p.code || '—')} · Môn: ${esc(d.subject || '—')}<br>
+    Bắt đầu: ${when(p.startedAt)} · Nộp bài: ${when(p.submittedAt)}<br><span class="mark">Điểm: ${p.score}</span></p>
+    ${p.edited ? `<p class="edited">Giáo viên đã chỉnh sửa lúc ${when(p.edited.at)}. Lý do: ${esc(p.edited.note)}. Điểm gốc: ${p.original.score}.${p.edited.manual ? ' Điểm do giáo viên nhập.' : ''}</p>` : ''}
+    ${p.review.map((q, j) => `<section class="card"><p class="q"><b>Câu ${j + 1}.</b> ${rich(q.q, d.images)}</p>${answers[j]}</section>`).join('')}
+    <p class="sign">Giáo viên xác nhận<br><br><br>…………………………</p></article>`;
+}
+
+// Mở hộp thoại in của trình duyệt, chọn "Lưu dưới dạng PDF"
+async function printPapers(id, attemptIds) {
+  let area = $('#print');
+  if (!area) { area = document.createElement('div'); area.id = 'print'; document.body.append(area); }
+  area.innerHTML = '';
+  let d;
+  for (let i = 0; i < attemptIds.length; i += 40) {
+    d = await call('papers', { id, attemptIds: attemptIds.slice(i, i + 40) });
+    area.insertAdjacentHTML('beforeend', d.papers.map(p => paperHtml(d, p)).join(''));
+  }
+  if (!d?.papers.length && !area.children.length) return alert('Không có bài đã nộp.');
+  mathify(area);
+  await Promise.all([...area.querySelectorAll('img')].map(i => i.decode().catch(() => {})));
+  const old = document.title, one = attemptIds.length === 1 && d.papers[0];
+  document.title = (one ? `${one.cls} - ${one.name} - ${d.title}` : `Bài làm - ${d.title}`).replace(/[\\/:*?"<>|]/g, ' ');
+  addEventListener('afterprint', () => { document.title = old; }, { once: true });
+  print();
+}
+
+async function paper(id, attemptId) {
+  clearInterval(poll);
+  const d = await call('papers', { id, attemptIds: [attemptId] }), p = d.papers[0];
+  if (!p) return alert('Không tìm thấy bài đã nộp.');
+  const sel = (v, val, label) => `<option value="${val}" ${v === val ? 'selected' : ''}>${label}</option>`;
+  app.innerHTML = `<button class="alt" id="back">← Kết quả</button><div class="card"><h2>${esc(p.name)} — ${esc(p.cls)}</h2>
+    <p>Điểm hiện tại: <b>${p.score}</b>${p.edited ? ` (điểm gốc ${p.original.score}; sửa lúc ${when(p.edited.at)}: ${esc(p.edited.note)})` : ''}</p></div>` +
+    p.review.map((q, j) => `<section class="card"><p class="q"><b>Câu ${j + 1}.</b> ${rich(q.q, d.images)}</p>${
+      q.type === 'mc' ? q.opts.map((o, i) => `<label class="opt ${i === q.correct ? 'ok' : ''}"><input type="radio" name="e${j}" value="${i}" ${q.chosen === i ? 'checked' : ''}><b>${'ABCD'[i]}.</b> <span>${rich(o, d.images)}</span></label>`).join('') + `<label class="opt"><input type="radio" name="e${j}" value="" ${q.chosen === null ? 'checked' : ''}>Không trả lời</label>`
+      : q.type === 'tf' ? q.items.map((t, i) => `<div class="opt"><b>${'abcd'[i]})</b> <span>${rich(t, d.images)}</span> <i>(đáp án: ${q.correct[i] ? 'Đúng' : 'Sai'})</i><select id="e${j}_${i}">${sel(q.chosen?.[i] ?? null, null, 'Bỏ trống')}${sel(q.chosen?.[i] ?? null, true, 'Đúng')}${sel(q.chosen?.[i] ?? null, false, 'Sai')}</select></div>`).join('')
+      : `<label>Trả lời (đáp án: ${esc(q.correct)})<input id="e${j}" maxlength="30" value="${esc(q.chosen ?? '')}"></label>`}</section>`).join('') +
+    `<div class="card"><label>Điểm (để trống: tự tính lại theo bài làm)<input type="number" id="score" min="0" max="10" step="0.05" value="${p.edited?.manual ? p.score : ''}"></label>
+    <label>Lý do chỉnh sửa (bắt buộc)<input id="note" maxlength="300"></label><button id="saveEdit">Lưu thay đổi</button></div>`;
+  mathify(app); scrollTo(0, 0);
+  $('#back').onclick = guard(() => results(id));
+  $('#saveEdit').onclick = guard(async () => {
+    const answers = p.review.map((q, j) => {
+      if (q.type === 'mc') { const v = $(`input[name="e${j}"]:checked`)?.value; return v ? Number(v) : null; }
+      if (q.type === 'tf') return q.items.map((_, i) => ({ true: true, false: false }[$(`#e${j}_${i}`).value] ?? null));
+      return $('#e' + j).value.trim();
+    });
+    if (!$('#note').value.trim()) return alert('Hãy ghi lý do chỉnh sửa.');
+    await call('editResult', { id, attemptId, answers, score: $('#score').value, note: $('#note').value });
+    alert('Đã lưu.'); await results(id);
+  });
 }
 
 token ? guard(home)() : login();

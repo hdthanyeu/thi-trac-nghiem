@@ -261,8 +261,38 @@ const admin = {
     const [att, res, ans, vio] = [await allH('att:' + id), await allH('res:' + id), await allH('ans:' + id), await allH('vio:' + id)];
     const exam = await getH('exams', id);
     return { rows: Object.values(att).map(a => ({ phone: !!a.phone, id: a.id, name: a.name, cls: a.cls, code: a.code, device: a.device.slice(0, 8),
-      startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, violations: vio[a.id] || 0,
+      startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, edited: !!res[a.id]?.edited, violations: vio[a.id] || 0,
       answered: (ans[a.id] || []).filter(x => x !== null && x !== '').length, total: exam.questions.length })) };
+  },
+  async papers({ id, attemptIds }) {
+    const exam = await getH('exams', id); need(exam, 'Không có đề.');
+    const [att, res] = [await allH('att:' + id), await allH('res:' + id)];
+    const papers = (attemptIds || []).slice(0, 40).map(String).filter(i => att[i] && res[i]).map(i => {
+      const a = att[i], r = res[i];
+      return { id: i, name: a.name, cls: a.cls, code: a.code, startedAt: a.startedAt, submittedAt: r.at, score: r.score, raw: r.raw, max: r.max,
+        edited: r.edited || null, original: r.original || null, review: review(exam, a.layout, r.answers) };
+    });
+    return { title: exam.title, subject: exam.subject, images: exam.images, papers };
+  },
+  async editResult({ id, attemptId, answers, score, note }) {
+    const exam = await getH('exams', id), att = await getH('att:' + id, String(attemptId));
+    const res = att && await getH('res:' + id, att.id);
+    need(exam && res, 'Chỉ sửa được bài đã nộp.');
+    note = String(note || '').trim().slice(0, 300);
+    need(note, 'Hãy ghi lý do chỉnh sửa.');
+    need(Array.isArray(answers), 'Thiếu bài làm.');
+    const clean = att.layout.map(({ qi }, j) => {
+      const q = exam.questions[qi], a = answers[j];
+      if (q.type === 'mc') return Number.isInteger(a) && a >= 0 && a < q.opts.length ? a : null;
+      if (q.type === 'tf') return q.items.map((_, k) => typeof a?.[k] === 'boolean' ? a[k] : null);
+      return a == null ? null : String(a).slice(0, 30);
+    });
+    const graded = grade(exam, att.layout, clean);
+    const manual = score !== '' && score != null;
+    if (manual) need(Number(score) >= 0 && Number(score) <= 10, 'Điểm phải từ 0 đến 10.');
+    await setH('res:' + id, att.id, { ...res, ...graded, score: manual ? +Number(score).toFixed(2) : graded.score, answers: clean,
+      original: res.original || { score: res.score, answers: res.answers }, edited: { at: Date.now(), note, manual } });
+    return {};
   },
   async snapshots({ ids }) {
     const list = (ids || []).slice(0, 30).map(String), images = {};

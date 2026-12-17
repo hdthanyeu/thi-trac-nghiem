@@ -48,3 +48,20 @@ await call('saveLesson', { token, lesson: { id: l.id, title: 'Bài 1', published
 assert.equal((await call('lesson', { id: l.id })).code, 404);
 assert.equal((await call('saveLesson', { lesson: { title: 'x' } })).code, 401);
 console.log('KIỂM TRA TÀI LIỆU ĐẠT');
+
+const ex = await call('saveExam', { token, exam: { title: 'E', open: true, questions: p.questions, points: { mc: .25, tf: 1, sa: .25 } } });
+const s1 = await call('start', { examId: ex.id, name: 'Nguyễn Văn An', cls: '12A1', device: 'device-edit1' });
+const key = { examId: ex.id, attemptId: s1.attemptId, key: s1.key };
+const edit = { token, id: ex.id, attemptId: s1.attemptId, answers: solve(s1), note: 'Phúc khảo' };
+assert.equal((await call('editResult', edit)).code, 400, 'chưa nộp thì chưa sửa');
+await call('submit', { ...key, answers: [] });
+assert.equal((await call('editResult', { ...edit, note: '' })).code, 400);
+await call('editResult', { ...edit, score: '' });
+let pp = (await call('papers', { token, id: ex.id, attemptIds: [s1.attemptId] })).papers[0];
+assert.equal(pp.score, 10); assert.equal(pp.original.score, 0);
+await call('editResult', { ...edit, score: '8.5' });
+pp = (await call('papers', { token, id: ex.id, attemptIds: [s1.attemptId] })).papers[0];
+assert.equal(pp.score, 8.5); assert.equal(pp.original.score, 0);
+assert.equal((await call('papers', { id: ex.id, attemptIds: [] })).code, 401);
+assert.equal((await call('editResult', { ...edit, token: undefined })).code, 401);
+console.log('KIỂM TRA SỬA ĐIỂM ĐẠT');

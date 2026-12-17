@@ -43,3 +43,12 @@ body.home .who{box-shadow:0 8px 24px #0003}
 
 @media(max-width:600px){main{padding:10px}.card{padding:12px}header{padding:8px 12px;font-size:14px}#timer{font-size:20px}
 .nav button{width:38px}.opt{padding:12px}.opt input[type=radio]{transform:scale(1.25)}.tf>span:last-child{display:flex;gap:24px}}
+
+#print{display:none}
+@media print{
+  body{background:#fff;font-size:12pt}header,main{display:none!important}#print{display:block}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .paper{break-after:page}.paper:last-child{break-after:auto}.paper .card{break-inside:avoid;padding:8px 10px;margin-bottom:8px;overflow:visible}
+  .paper .opt{padding:3px 8px;margin:3px 0}.paper h2{text-align:center;font-size:15pt}code.block{white-space:pre-wrap}
+  .mark{font-size:16pt;font-weight:800}.edited{border:1px solid #000;padding:6px}.sign{text-align:right;margin-right:40px;break-inside:avoid}
+}
