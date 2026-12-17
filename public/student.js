@@ -6,13 +6,20 @@ store.set('device', device);
 async function home() {
   cleanup();
   const h = await api('home');
-  app.innerHTML = `<div class="card"><h2>Vào thi</h2>
-    <label>Họ và tên<input id="name" autocomplete="off" placeholder="Nguyễn Văn An"></label>
-    <label>Lớp<input id="cls" list="cl" placeholder="12A1"><datalist id="cl">${h.classes.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
-    <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><p class="err" id="err"></p></div>
-    ${['exam', 'practice'].map(m => `<h3>${m === 'exam' ? 'Bài kiểm tra' : 'Đề ôn tập'}</h3>` + (h.exams.filter(e => e.mode === m).map(e => `
-      <div class="card"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}</div>
-      <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}">${m === 'exam' ? 'Vào thi' : 'Luyện tập'}</button></div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>')).join('')}`;
+  const list = m => h.exams.filter(e => e.mode === m).map(e => `
+    <div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}</div>
+    <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}">${m === 'exam' ? 'Vào thi' : 'Luyện tập'}</button></div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>';
+  document.body.classList.add('home');
+  app.innerHTML = `<div class="hero"><a class="teacher" href="/admin.html">Giáo viên</a>
+      <img src="/logo.svg" alt="Logo"><h1>Thi trắc nghiệm online</h1>
+      <div class="marquee"><span>Trang web cá nhân chỉ phục vụ cho việc học tập ở lớp.</span></div></div>
+    <div class="card who"><div class="grid">
+      <label>Họ và tên<input id="name" autocomplete="off" placeholder="Nguyễn Văn An"></label>
+      <label>Lớp<input id="cls" list="cl" placeholder="12A1"><datalist id="cl">${h.classes.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label></div>
+      <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><p class="err" id="err"></p></div>
+    <div class="columns">
+      <section class="side exam"><h2>📝 Thi, kiểm tra</h2>${list('exam')}</section>
+      <section class="side practice"><h2>📚 Ôn tập</h2>${list('practice')}</section></div>`;
   app.querySelectorAll('button[data-id]').forEach(b => b.onclick = () => start(b));
 }
 
@@ -43,6 +50,7 @@ const isDone = (q, a) => q.type === 'tf' ? !!a && q.items.every((_, i) => typeof
 
 function open_(data) {
   S = data; submitting = false;
+  document.body.classList.remove('home');
   const local = store.get('ans:' + S.attemptId);
   answers = S.questions.map((_, i) => local?.[i] ?? S.answers[i] ?? null);
   store.set('current', ids());
@@ -140,7 +148,7 @@ function stopStream() { stream?.getTracks().forEach(t => { t.onended = null; t.s
 function cleanup() { clearInterval(timer); clearInterval(saver); clearInterval(shooter); $('#timer').textContent = ''; }
 
 function showResult(r) {
-  cleanup(); stopStream(); if (document.fullscreenElement) document.exitFullscreen();
+  cleanup(); stopStream(); document.body.classList.remove('home'); if (document.fullscreenElement) document.exitFullscreen();
   const saved = ids();
   const wait = r.review ? '' : r.answersPolicy === 'all' ? 'Đáp án sẽ mở khi tất cả thi xong.' : 'Giáo viên không công bố đáp án.';
   app.innerHTML = `<div class="card"><h2>Đã nộp bài</h2><p>${esc(r.name)} — ${esc(r.cls)}</p><div class="score">${r.score}</div><p class="muted">${wait}</p>

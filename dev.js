@@ -2,7 +2,7 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import handler from './api/index.js';
-const types = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css' };
+const types = { svg: 'image/svg+xml', html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css' };
 http.createServer(async (req, res) => {
   if (req.url === '/api') {
     let b = ''; for await (const c of req) b += c;
