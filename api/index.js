@@ -15,9 +15,26 @@ function checkAdmin(token) {
   need(password() && mac && Number(exp) > Date.now() && same(mac, sign(exp)), 'Vui lòng đăng nhập lại.', 401);
 }
 
-async function getAttempt({ examId, attemptId, key }) {
+// Nhớ tạm trong máy chủ để hàng trăm học sinh không phải đọc lại đề (đề có ảnh rất nặng)
+const cache = new Map();
+async function cached(key, load) {
+  const hit = cache.get(key);
+  if (hit && Date.now() < hit.until) return hit.value;
+  const value = load();
+  cache.set(key, { value, until: Date.now() + 15000 });
+  value.catch(() => cache.delete(key));
+  return value;
+}
+
+// Chỉ đọc bài làm, không đọc đề: dùng cho lưu bài, ảnh màn hình, cảnh báo
+async function onlyAttempt({ examId, attemptId, key }) {
   const att = await getH('att:' + examId, String(attemptId));
   need(att && att.key === key, 'Không tìm thấy bài làm (có thể giáo viên đã cho thi lại).', 404);
+  return att;
+}
+
+async function getAttempt(b) {
+  const att = await onlyAttempt(b), { examId } = b;
   const exam = await getH('exams', examId);
   need(exam, 'Đề thi không còn tồn tại.', 404);
   return { att, exam };
@@ -54,7 +71,9 @@ async function finish(exam, att, answers) {
 }
 
 const student = {
-  async home() {
+  home() { return cached('home', () => student.freshHome()); },
+
+  async freshHome() {
     const [exams, classes] = [await allH('exams'), await allH('classes')];
     const lessons = Object.values(await allH('lessons')).filter(l => l.published).sort((a, b) => b.createdAt - a.createdAt);
     return { lessons, classes: Object.keys(classes).sort((a, b) => a.localeCompare(b, 'vi', { numeric: true })),
@@ -70,7 +89,7 @@ const student = {
   },
 
   async start({ examId, name, cls, code, device }, ctx) {
-    const exam = await getH('exams', String(examId));
+    const exam = await cached('exam:' + examId, () => getH('exams', String(examId)));
     need(exam && examOpen(exam), 'Đề thi đang đóng.');
     name = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 60);
     cls = String(cls || '').trim().slice(0, 20);
@@ -123,23 +142,22 @@ const student = {
   },
 
   async save(b) {
-    const { att, exam } = await getAttempt(b);
-    if (await getH('res:' + exam.id, att.id)) return { submitted: true };
+    const att = await onlyAttempt(b), examId = String(b.examId);
+    if (await getH('res:' + examId, att.id)) return { submitted: true };
     need(!att.deadline || Date.now() <= att.deadline + 30000, 'Đã hết giờ.');
-    if (Array.isArray(b.answers)) await setH('ans:' + exam.id, att.id, b.answers.slice(0, att.layout.length));
+    if (Array.isArray(b.answers)) await setH('ans:' + examId, att.id, b.answers.slice(0, att.layout.length));
     return { serverNow: Date.now() };
   },
 
   async event(b) {
-    const { att, exam } = await getAttempt(b);
-    return { violations: await redis('HINCRBY', 'vio:' + exam.id, att.id, 1) };
+    const att = await onlyAttempt(b);
+    return { violations: await redis('HINCRBY', 'vio:' + b.examId, att.id, 1) };
   },
 
   async snapshot(b) {
-    const { att } = await getAttempt(b);
+    const att = await onlyAttempt(b);
     need(typeof b.image === 'string' && b.image.startsWith('data:image/jpeg;base64,') && b.image.length < 150000, 'Ảnh không hợp lệ.');
-    await redis('SET', 'snap:' + att.id, b.image);
-    await redis('EXPIRE', 'snap:' + att.id, 900);
+    await redis('SET', 'snap:' + att.id, b.image, 'EX', 900);
     return {};
   },
 
@@ -245,8 +263,9 @@ const admin = {
       answered: (ans[a.id] || []).filter(x => x !== null && x !== '').length, total: exam.questions.length })) };
   },
   async snapshots({ ids }) {
-    const images = {};
-    for (const i of (ids || []).slice(0, 60)) images[i] = await redis('GET', 'snap:' + i);
+    const list = (ids || []).slice(0, 30).map(String), images = {};
+    const values = list.length ? await redis('MGET', ...list.map(i => 'snap:' + i)) : [];
+    list.forEach((i, k) => images[i] = values[k]);
     return { images };
   },
   async forceSubmit({ id, attemptId }) {
@@ -276,7 +295,10 @@ export default async function handler(req, res) {
     let fn;
     if (Object.hasOwn(student, action)) fn = student[action];
     else { need(Object.hasOwn(admin, action), 'Yêu cầu không hợp lệ.'); checkAdmin(body.token); fn = admin[action]; }
-    res.status(200).json(await fn(body, ctx));
+    const out = await fn(body, ctx);
+    // Giáo viên vừa thay đổi dữ liệu thì bỏ bản nhớ tạm
+    if (Object.hasOwn(admin, action) && /^(save|delete|toggle)/.test(action)) cache.clear();
+    res.status(200).json(out);
   } catch (e) {
     if (!e.code) console.error(e);
     res.status(e.code || 500).json({ error: e.message });

@@ -195,8 +195,9 @@ async function results(id) {
   clearInterval(poll);
   const exam = data.exams.find(e => e.id === id);
   app.innerHTML = `<div class="card"><h2>${esc(exam.title)}</h2><button id="ref">Làm mới</button><button class="alt" id="exp">Xuất Excel</button><button class="red" id="clr">Xoá toàn bộ kết quả</button><p class="muted" id="sum"></p><div id="tbl"></div></div>
-    <div class="card ${exam.monitor ? '' : 'hide'}"><h3>Màn hình đang thi (cập nhật 20 giây)</h3><div class="shots" id="shots"></div></div>`;
-  let rows = [], busy = false;
+    <div class="card ${exam.monitor ? '' : 'hide'}"><h3>Màn hình đang thi (ảnh mới sau khoảng 45 giây)</h3><p><button class="alt" id="pgPrev">← Trang trước</button> <b id="pgInfo"></b> <button class="alt" id="pgNext">Trang sau →</button></p><div class="shots" id="shots"></div></div>`;
+  let rows = [], busy = false, page = 0;
+  const turn = d => guard(async () => { page += d; await refresh(); });
   const refresh = async () => {
     if (busy || !$('#tbl')) return;
     busy = true;
@@ -209,7 +210,10 @@ async function results(id) {
         <td>${r.submittedAt ? '' : `<button data-f="${r.id}">Thu bài</button>`}<button class="alt" data-r="${r.id}">Cho thi lại</button></td></tr>`).join('')}</table>`;
       $('#tbl').querySelectorAll('[data-f]').forEach(b => b.onclick = guard(async () => { await call('forceSubmit', { id, attemptId: b.dataset.f }); await refresh(); }));
       $('#tbl').querySelectorAll('[data-r]').forEach(b => b.onclick = guard(async () => { if (confirm('Xoá bài này và cho thi lại?')) { await call('allowRetake', { id, attemptId: b.dataset.r }); await refresh(); } }));
-      const doing = rows.filter(r => !r.submittedAt);
+      const all = rows.filter(r => !r.submittedAt), pages = Math.max(1, Math.ceil(all.length / 30));
+      page = Math.min(Math.max(page, 0), pages - 1);
+      const doing = all.slice(page * 30, page * 30 + 30);
+      $('#pgInfo').textContent = `Trang ${page + 1}/${pages} — ${all.length} em đang thi`;
       if (exam.monitor && !document.querySelector('.shots img.big')) {
         const { images } = await call('snapshots', { ids: doing.map(r => r.id) });
         $('#shots').innerHTML = doing.map(r => `<figure>${/^data:image\/jpeg;base64,[\w+/=]+$/.test(images[r.id] || '') ? `<img src="${images[r.id]}">` : '<div class="opt">Chưa có hình</div>'}<figcaption>${esc(r.name)} — ${esc(r.cls)}</figcaption></figure>`).join('');
@@ -218,10 +222,11 @@ async function results(id) {
     } finally { busy = false; }
   };
   $('#ref').onclick = guard(refresh);
+  $('#pgPrev').onclick = turn(-1); $('#pgNext').onclick = turn(1);
   $('#exp').onclick = () => sheet(rows.map(r => ({ 'Lớp': r.cls, 'Mã HS': r.code, 'Họ và tên': r.name, 'Điểm': r.score ?? '', 'Rời màn hình': r.violations, 'Nộp lúc': r.submittedAt ? new Date(r.submittedAt).toLocaleString('vi') : '' })), 'ket-qua.xlsx');
   $('#clr').onclick = guard(async () => { if (confirm('Xoá toàn bộ bài làm của đề này?')) { await call('clearResults', { id }); await refresh(); } });
   await refresh();
-  poll = setInterval(() => refresh().catch(() => {}), 20000);
+  poll = setInterval(() => refresh().catch(() => {}), 30000);
 }
 
 async function lessons() {

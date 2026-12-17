@@ -106,7 +106,7 @@ function open_(data) {
     };
     timer = setInterval(tick, 1000); tick();
   }
-  saver = setInterval(save, 15000);
+  saver = setInterval(save, 30000);
   if (stream) {
     stream.getVideoTracks()[0].onended = () => { stream = null; violation(); cleanup(); resumeGate(); };
     startShots();
@@ -139,7 +139,8 @@ function startShots() {
     c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
     api('snapshot', { ...ids(), image: c.toDataURL('image/jpeg', .45) }).catch(() => {});
   };
-  setTimeout(shoot, 2000); shooter = setInterval(shoot, 20000);
+  // Lệch giờ ngẫu nhiên để 200 máy không gửi ảnh cùng một lúc
+  setTimeout(() => { shoot(); clearInterval(shooter); shooter = setInterval(shoot, 45000); }, 2000 + Math.random() * 8000);
 }
 
 async function violation() {
