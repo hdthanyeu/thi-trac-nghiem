@@ -1,0 +1,166 @@
+let S = null, answers = [], timer, saver, shooter, stream, dirty = false, submitting = false, lastWarn = 0;
+const app = $('#app');
+let device = store.get('device') || (crypto.randomUUID ? crypto.randomUUID() : 'd' + Date.now() + Math.random().toString(36).slice(2));
+store.set('device', device);
+
+async function home() {
+  cleanup();
+  const h = await api('home');
+  app.innerHTML = `<div class="card"><h2>Vào thi</h2>
+    <label>Họ và tên<input id="name" autocomplete="off" placeholder="Nguyễn Văn An"></label>
+    <label>Lớp<input id="cls" list="cl" placeholder="12A1"><datalist id="cl">${h.classes.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
+    <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><p class="err" id="err"></p></div>
+    ${['exam', 'practice'].map(m => `<h3>${m === 'exam' ? 'Bài kiểm tra' : 'Đề ôn tập'}</h3>` + (h.exams.filter(e => e.mode === m).map(e => `
+      <div class="card"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}</div>
+      <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}">${m === 'exam' ? 'Vào thi' : 'Luyện tập'}</button></div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>')).join('')}`;
+  app.querySelectorAll('button[data-id]').forEach(b => b.onclick = () => start(b));
+}
+
+async function askScreen() {
+  if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('Đề này yêu cầu giám sát màn hình. Em hãy thi trên máy tính (Chrome hoặc Edge).');
+  const s = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor' }, audio: false });
+  const surface = s.getVideoTracks()[0].getSettings().displaySurface;
+  if (surface && surface !== 'monitor') { s.getTracks().forEach(t => t.stop()); throw new Error('Em phải chọn chia sẻ "Toàn bộ màn hình".'); }
+  return s;
+}
+
+async function start(btn) {
+  const err = $('#err'); err.textContent = ''; btn.disabled = true;
+  try {
+    if (!$('#name').value.trim() || !$('#cls').value.trim()) throw new Error('Em hãy nhập họ tên và lớp.');
+    if (btn.dataset.mon) { stream = await askScreen(); document.documentElement.requestFullscreen?.().catch(() => {}); }
+    open_(await api('start', { examId: btn.dataset.id, name: $('#name').value, cls: $('#cls').value, code: $('#code').value, device }));
+  } catch (e) {
+    stopStream();
+    if (e.message === 'NEED_CODE') { $('#codeBox').classList.remove('hide'); err.textContent = 'Em nhập thêm mã học sinh rồi bấm lại.'; }
+    else err.textContent = e.message;
+    err.scrollIntoView({ block: 'center' });
+  } finally { btn.disabled = false; }
+}
+
+const ids = () => ({ examId: S.examId, attemptId: S.attemptId, key: S.key });
+const isDone = (q, a) => q.type === 'tf' ? !!a && q.items.every((_, i) => typeof a[i] === 'boolean') : a !== null && a !== undefined && a !== '';
+
+function open_(data) {
+  S = data; submitting = false;
+  const local = store.get('ans:' + S.attemptId);
+  answers = S.questions.map((_, i) => local?.[i] ?? S.answers[i] ?? null);
+  store.set('current', ids());
+  $('#title').textContent = `${S.title} — ${S.name} (${S.cls})`;
+  $('#adminLink').classList.add('hide');
+  if (S.monitor && !stream) return resumeGate();
+  let lastType = '';
+  app.innerHTML = `<div class="card nav">${S.questions.map((_, i) => `<button data-go="${i}">${i + 1}</button>`).join('')}</div>` +
+    S.questions.map((q, j) => {
+      const head = q.type !== lastType ? `<h3>${{ mc: 'PHẦN I. Trắc nghiệm nhiều phương án lựa chọn', tf: 'PHẦN II. Trắc nghiệm đúng sai', sa: 'PHẦN III. Trắc nghiệm trả lời ngắn' }[lastType = q.type]}</h3>` : '';
+      const a = answers[j];
+      const body = q.type === 'mc' ? q.opts.map((o, i) => `<label class="opt"><input type="radio" name="q${j}" value="${i}" ${a === i ? 'checked' : ''}><b>${'ABCD'[i]}.</b> ${rich(o, S.images)}</label>`).join('')
+        : q.type === 'tf' ? q.items.map((t, i) => `<div class="opt tf"><span><b>${'abcd'[i]})</b> ${rich(t, S.images)}</span><span>
+            <label><input type="radio" name="q${j}_${i}" value="1" ${a?.[i] === true ? 'checked' : ''}>Đúng</label><label><input type="radio" name="q${j}_${i}" value="0" ${a?.[i] === false ? 'checked' : ''}>Sai</label></span></div>`).join('')
+        : `<input name="q${j}" maxlength="30" placeholder="Nhập đáp án" value="${esc(a ?? '')}">`;
+      return head + `<section class="card" id="c${j}"><p class="q"><b>Câu ${j + 1}.</b> ${rich(q.q, S.images)}</p>${body}</section>`;
+    }).join('') + '<div class="card"><button id="submit">Nộp bài</button> <span class="muted" id="status">Bài làm được lưu tự động.</span></div>';
+  mathify(app); mark();
+  app.oninput = e => {
+    const m = /^q(\d+)(?:_(\d+))?$/.exec(e.target.name || ''); if (!m) return;
+    const j = +m[1], q = S.questions[j];
+    if (q.type === 'mc') answers[j] = +e.target.value;
+    else if (q.type === 'tf') { answers[j] = answers[j] || q.items.map(() => null); answers[j][+m[2]] = e.target.value === '1'; }
+    else answers[j] = e.target.value;
+    dirty = true; store.set('ans:' + S.attemptId, answers); mark();
+  };
+  app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => $('#c' + b.dataset.go).scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  $('#submit').onclick = () => {
+    const left = S.questions.filter((q, j) => !isDone(q, answers[j])).length;
+    if (confirm(left ? `Còn ${left} câu chưa làm xong. Vẫn nộp bài?` : 'Em chắc chắn nộp bài?')) submit();
+  };
+  const offset = S.serverNow - Date.now();
+  if (S.deadline) {
+    const tick = () => {
+      const s = Math.max(0, Math.round((S.deadline - Date.now() - offset) / 1000));
+      $('#timer').textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+      if (!s) submit();
+    };
+    timer = setInterval(tick, 1000); tick();
+  }
+  saver = setInterval(save, 15000);
+  if (stream) {
+    stream.getVideoTracks()[0].onended = () => { stream = null; violation(); cleanup(); resumeGate(); };
+    startShots();
+  }
+}
+
+function resumeGate() {
+  app.innerHTML = '<div class="card"><h3>Cần chia sẻ toàn bộ màn hình để tiếp tục</h3><p class="muted">Đồng hồ vẫn đang chạy.</p><button id="share">Chia sẻ màn hình</button><p class="err" id="err"></p></div>';
+  $('#share').onclick = async () => {
+    try { stream = await askScreen(); document.documentElement.requestFullscreen?.().catch(() => {}); open_(await api('resume', ids())); }
+    catch (e) { $('#err').textContent = e.message; }
+  };
+}
+
+function mark() { S.questions.forEach((q, j) => $(`[data-go="${j}"]`)?.classList.toggle('done', isDone(q, answers[j]))); }
+
+async function save() {
+  if (!dirty || submitting) return;
+  dirty = false;
+  try { const r = await api('save', { ...ids(), answers }); if (r.submitted) submit(); else $('#status').textContent = 'Đã lưu lúc ' + new Date().toLocaleTimeString('vi'); }
+  catch (e) { dirty = true; if ($('#status')) $('#status').textContent = 'Chưa lưu được: ' + e.message; }
+}
+
+function startShots() {
+  const v = document.createElement('video'); v.muted = true; v.srcObject = stream; v.play();
+  const c = document.createElement('canvas');
+  const shoot = () => {
+    if (!v.videoWidth) return;
+    c.width = 640; c.height = Math.round(640 * v.videoHeight / v.videoWidth);
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    api('snapshot', { ...ids(), image: c.toDataURL('image/jpeg', .45) }).catch(() => {});
+  };
+  setTimeout(shoot, 2000); shooter = setInterval(shoot, 20000);
+}
+
+async function violation() {
+  if (!S || S.mode !== 'exam' || submitting || Date.now() - lastWarn < 1500 || !$('#timer')) return;
+  lastWarn = Date.now();
+  try { const r = await api('event', ids()); if ($('#status')) $('#status').innerHTML = `<span class="err">Cảnh báo: em đã rời màn hình thi ${r.violations} lần.</span>`; } catch {}
+}
+document.addEventListener('visibilitychange', () => document.hidden && violation());
+window.addEventListener('blur', violation);
+document.addEventListener('fullscreenchange', () => !document.fullscreenElement && stream && violation());
+['copy', 'contextmenu'].forEach(t => document.addEventListener(t, e => S?.mode === 'exam' && e.preventDefault()));
+
+async function submit() {
+  if (submitting) return;
+  submitting = true; clearInterval(timer); clearInterval(saver);
+  try { showResult((await api('submit', { ...ids(), answers })).result); }
+  catch (e) { submitting = false; if ($('#status')) $('#status').textContent = 'Nộp chưa được, đang thử lại… ' + e.message; setTimeout(submit, 5000); }
+}
+
+function stopStream() { stream?.getTracks().forEach(t => { t.onended = null; t.stop(); }); stream = null; }
+function cleanup() { clearInterval(timer); clearInterval(saver); clearInterval(shooter); $('#timer').textContent = ''; }
+
+function showResult(r) {
+  cleanup(); stopStream(); if (document.fullscreenElement) document.exitFullscreen();
+  const saved = ids();
+  const wait = r.review ? '' : r.answersPolicy === 'all' ? 'Đáp án sẽ mở khi tất cả thi xong.' : 'Giáo viên không công bố đáp án.';
+  app.innerHTML = `<div class="card"><h2>Đã nộp bài</h2><p>${esc(r.name)} — ${esc(r.cls)}</p><div class="score">${r.score}</div><p class="muted">${wait}</p>
+    ${!r.review && r.answersPolicy === 'all' ? '<button id="again">Kiểm tra đáp án</button>' : ''}<button class="alt" id="home">Về trang chủ</button></div>` + (r.review ? answerView(r) : '');
+  mathify(app);
+  $('#home').onclick = () => { store.set('current', null); S = null; location.reload(); };
+  if ($('#again')) $('#again').onclick = async () => showResult((await api('resume', saved)).result);
+}
+
+(async () => {
+  try {
+    const cur = store.get('current');
+    if (cur) {
+      try {
+        const d = await api('resume', cur);
+        S = { ...cur, ...d };
+        if (d.result) { $('#adminLink').classList.add('hide'); return showResult(d.result); }
+        return open_(d);
+      } catch (e) { if (e.status !== 404) throw e; store.set('current', null); }
+    }
+    await home();
+  } catch (e) { app.innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
+})();

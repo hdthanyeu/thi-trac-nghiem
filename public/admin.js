@@ -1,0 +1,217 @@
+let token = store.get('token'), data, poll;
+const app = $('#app');
+const call = async (a, d = {}) => {
+  try { return await api(a, { ...d, token }); }
+  catch (e) { if (e.status === 401) { token = null; store.set('token', null); login(); } throw e; }
+};
+const guard = f => async (...a) => { try { await f(...a); } catch (e) { alert(e.message); } };
+const sheet = (rows, name) => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Sheet1'); XLSX.writeFile(wb, name); };
+
+function login() {
+  clearInterval(poll); $('#nav').innerHTML = '';
+  app.innerHTML = '<form class="card" id="f"><h2>Đăng nhập giáo viên</h2><label>Mật khẩu quản trị<input type="password" id="pw"></label><button>Đăng nhập</button><p class="err" id="err"></p></form>';
+  $('#f').onsubmit = async e => {
+    e.preventDefault();
+    try { token = (await api('login', { password: $('#pw').value })).token; store.set('token', token); home(); }
+    catch (x) { $('#err').textContent = x.message; }
+  };
+}
+
+async function load() {
+  clearInterval(poll);
+  $('#nav').innerHTML = '<button class="alt" id="n1">Đề thi</button><button class="alt" id="n2">Lớp học</button><button class="alt" id="n3">Thoát</button>';
+  $('#n1').onclick = guard(home); $('#n2').onclick = guard(classes);
+  $('#n3').onclick = () => { token = null; store.set('token', null); login(); };
+  data = await call('overview');
+}
+
+async function home() {
+  await load();
+  app.innerHTML = '<button id="new">+ Tạo đề mới</button>' + data.exams.map(e => `<div class="card"><b>${esc(e.title)}</b>
+    <div class="muted">${e.mode === 'exam' ? 'Kiểm tra' : 'Ôn tập'} · ${esc(e.subject)} · ${e.count} câu · ${e.open ? '🟢 Đang mở' : '⚪ Đang đóng'}</div>
+    <div data-id="${e.id}"><button data-a="toggle">${e.open ? 'Đóng đề' : 'Mở đề'}</button><button data-a="results" class="alt">Kết quả & giám sát</button>
+    <button data-a="edit" class="alt">Sửa</button><button data-a="del" class="red">Xoá</button></div></div>`).join('');
+  $('#new').onclick = () => edit();
+  app.querySelectorAll('[data-a]').forEach(b => b.onclick = guard(async () => {
+    const id = b.parentElement.dataset.id, a = b.dataset.a;
+    if (a === 'toggle') { await call('toggle', { id }); await home(); }
+    if (a === 'results') await results(id);
+    if (a === 'edit') edit((await call('getExam', { id })).exam);
+    if (a === 'del' && confirm('Xoá đề và toàn bộ kết quả?')) { await call('deleteExam', { id }); await home(); }
+  }));
+}
+
+function toText(e) {
+  return e.questions.map((q, i) => `Câu ${i + 1}. ${q.q}\n` + (q.type === 'mc' ? q.opts.map((o, k) => `${k === q.ans ? '*' : ''}${'ABCD'[k]}. ${o}`).join('\n')
+    : q.type === 'tf' ? q.items.map((x, k) => `${x.v ? '*' : ''}${'abcd'[k]}) ${x.t}`).join('\n') : `Đáp án: ${q.ans}`)).join('\n\n');
+}
+
+const SAMPLE = `Câu 1. Đạo hàm của hàm số $y = x^2$ là
+A. $x$
+*B. $2x$
+C. $2$
+D. $x^3$
+
+Câu 2. Cho hàm số $f(x) = x^2 - 2x$. Mỗi ý sau đúng hay sai?
+*a) $f(0) = 0$
+b) $f(1) = 1$
+*c) $f(2) = 0$
+d) $f(3) = 0$
+
+Câu 3. Tính $f(5)$ với $f(x) = 2x + 1$.
+Đáp án: 11`;
+
+async function shrink(src) {
+  const img = new Image(); img.src = src; await img.decode();
+  const k = Math.min(1, 700 / img.width), c = document.createElement('canvas');
+  c.width = img.width * k; c.height = img.height * k;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', .75);
+}
+
+async function readDocx(file, images) {
+  const r = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() }, { styleMap: ['u => u'] });
+  const doc = new DOMParser().parseFromString(r.value, 'text/html');
+  let n = Object.keys(images).length;
+  for (const img of doc.querySelectorAll('img')) {
+    const k = 'h' + (++n);
+    try { images[k] = await shrink(img.src); img.replaceWith(`[[img:${k}]]`); } catch { img.replaceWith('[hình không đọc được]'); }
+  }
+  // Phương án được gạch chân nghĩa là đáp án đúng
+  for (const u of doc.querySelectorAll('u')) {
+    const p = u.closest('p,li,td') || u.parentElement, before = document.createRange();
+    before.setStart(p, 0); before.setEndBefore(u);
+    const pre = before.toString(), t = u.textContent;
+    const direct = /^\s*[A-Da-d]\s*([.)]|$)/.test(t) && (!pre.trim() || /\s$/.test(pre));
+    if (direct) u.prepend('*');
+  }
+  return [...doc.body.querySelectorAll('p,li,h1,h2,h3,h4')].map(p => p.textContent).join('\n');
+}
+
+function edit(e) {
+  clearInterval(poll);
+  const x = e || { mode: 'exam', duration: 45, classes: [], shuffleQ: true, shuffleA: true, monitor: true, attemptsPerDevice: 1, showAnswers: 'all', points: { mc: .25, tf: 1, sa: .25 }, images: {} };
+  let images = { ...x.images };
+  const local = t => t ? new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+  const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
+  const chk = (id, on, label) => `<label><input type="checkbox" id="${id}" ${on ? 'checked' : ''}>${label}</label>`;
+  app.innerHTML = `<div class="card"><h2>${e ? 'Sửa đề' : 'Tạo đề mới'}</h2><div class="grid">
+    <label>Tên đề<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" value="${esc(x.subject || '')}"></label>
+    <label>Loại<select id="mode">${opt('exam', x.mode, 'Kiểm tra')}${opt('practice', x.mode, 'Ôn tập (làm nhiều lần, xem đáp án)')}</select></label>
+    <label>Thời gian (phút, 0 = không giới hạn)<input type="number" min="0" id="duration" value="${x.duration}"></label>
+    <label>Xem đáp án<select id="showAnswers">${opt('now', x.showAnswers, 'Cho xem ngay khi nộp')}${opt('never', x.showAnswers, 'Không cho xem')}${opt('all', x.showAnswers, 'Cho xem khi tất cả thi xong')}</select></label>
+    <label>Số lượt thi mỗi máy<input type="number" min="1" id="attempts" value="${x.attemptsPerDevice}"></label>
+    <label>Mở lúc (bỏ trống nếu không hẹn)<input type="datetime-local" id="opensAt" value="${local(x.opensAt)}"></label>
+    <label>Đóng lúc<input type="datetime-local" id="closesAt" value="${local(x.closesAt)}"></label>
+    <label>Điểm mỗi câu Phần I<input type="number" step="0.05" id="pmc" value="${x.points.mc}"></label>
+    <label>Điểm mỗi câu Phần II<input type="number" step="0.05" id="ptf" value="${x.points.tf}"></label>
+    <label>Điểm mỗi câu Phần III (Toán: 0.5)<input type="number" step="0.05" id="psa" value="${x.points.sa}"></label></div>
+    <p><b>Lớp được thi</b> (không chọn = tất cả)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
+    <div class="grid">${chk('shuffleQ', x.shuffleQ, 'Đảo thứ tự câu')}${chk('shuffleA', x.shuffleA, 'Đảo phương án và ý a, b, c, d')}${chk('monitor', x.monitor, 'Giám sát màn hình (cần máy tính)')}${chk('open', x.open, 'Mở đề ngay')}</div></div>
+    <div class="card"><h3>Nội dung đề</h3><p class="muted">Tải file Word (.docx) hoặc dán văn bản. Đáp án đúng: gạch chân chữ cái A/B/C/D trong Word, hoặc thêm dấu * phía trước, hoặc dòng "Đáp án: B". Công thức gõ dạng $...$ (LaTeX); công thức Equation của Word cần đổi sang LaTeX hoặc chụp thành ảnh.</p>
+    <input type="file" id="file" accept=".docx,.txt"><textarea id="text" placeholder="${esc(SAMPLE)}">${e ? esc(toText(e)) : ''}</textarea>
+    <button class="alt" id="prev">Xem trước</button><button id="save">Lưu đề</button><button class="alt" id="sample">Chèn đề mẫu</button><div id="preview"></div></div>`;
+  $('#sample').onclick = () => $('#text').value = SAMPLE;
+  $('#file').onchange = guard(async ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    images = {};
+    $('#text').value = f.name.endsWith('.docx') ? await readDocx(f, images) : await f.text();
+    preview();
+  });
+  const preview = () => {
+    const p = parseExam($('#text').value);
+    const n = t => p.questions.filter(q => q.type === t).length;
+    $('#preview').innerHTML = `<p><b>${p.questions.length} câu</b> (Phần I: ${n('mc')}, Phần II: ${n('tf')}, Phần III: ${n('sa')})</p>${p.errors.map(m => `<div class="err">${esc(m)}</div>`).join('')}` +
+      p.questions.map((q, i) => `<div class="card"><p class="q"><b>Câu ${i + 1}.</b> ${rich(q.q, images)}</p>${q.type === 'mc' ? q.opts.map((o, k) => `<div class="opt ${k === q.ans ? 'ok' : ''}">${'ABCD'[k]}. ${rich(o, images)}</div>`).join('')
+        : q.type === 'tf' ? q.items.map((o, k) => `<div class="opt ${o.v ? 'ok' : 'bad'}">${'abcd'[k]}) ${rich(o.t, images)} — <i>${o.v ? 'Đúng' : 'Sai'}</i></div>`).join('') : `<div class="opt ok">Đáp án: ${esc(q.ans)}</div>`}</div>`).join('');
+    mathify($('#preview'));
+    return p;
+  };
+  $('#prev').onclick = preview;
+  $('#save').onclick = guard(async () => {
+    const p = preview();
+    if (p.errors.length) return alert(p.errors.join('\n'));
+    const used = JSON.stringify(p.questions), time = id => $(id).value ? new Date($(id).value).getTime() : 0;
+    const exam = { id: x.id, title: $('#title').value, subject: $('#subject').value, mode: $('#mode').value, duration: $('#duration').value,
+      showAnswers: $('#showAnswers').value, attemptsPerDevice: $('#attempts').value, opensAt: time('#opensAt'), closesAt: time('#closesAt'),
+      points: { mc: $('#pmc').value, tf: $('#ptf').value, sa: $('#psa').value }, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value),
+      shuffleQ: $('#shuffleQ').checked, shuffleA: $('#shuffleA').checked, monitor: $('#monitor').checked, open: $('#open').checked,
+      questions: p.questions, images: Object.fromEntries(Object.entries(images).filter(([k]) => used.includes(`[[img:${k}]]`))) };
+    if (JSON.stringify(exam).length > 900000) return alert('Đề quá nặng (nhiều ảnh). Hãy giảm số ảnh hoặc tách đề.');
+    await call('saveExam', { exam }); await home();
+  });
+}
+
+// Đọc Excel: tự tìm các cột "Mã", "Họ và tên" (hoặc Họ đệm + Tên), "Lớp"
+function readRoster(wb) {
+  const out = {};
+  for (const sn of wb.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: false, defval: '' });
+    const low = v => String(v).normalize('NFC').trim().toLowerCase();
+    const h = rows.findIndex(r => r.some(c => /họ.*tên|^tên$/.test(low(c))));
+    if (h < 0) continue;
+    const head = rows[h].map(low), col = re => head.findIndex(c => re.test(c));
+    let name = col(/họ.*(và|&).*tên|họ tên/); const code = col(/^mã|mã h|số báo danh|sbd/), cls = col(/^lớp/);
+    const last = col(/^họ( và tên)? đệm$|^họ$/), first = col(/^tên$/);
+    if (name < 0 && first >= 0 && last < 0) name = first;
+    for (const r of rows.slice(h + 1)) {
+      const full = (name >= 0 ? r[name] : `${r[last] ?? ''} ${r[first] ?? ''}`).trim();
+      if (!full) continue;
+      const c = String(cls >= 0 && r[cls] ? r[cls] : sn).trim();
+      (out[c] = out[c] || []).push({ code: code >= 0 ? String(r[code]).trim() : '', name: full });
+    }
+  }
+  return out;
+}
+
+async function classes() {
+  await load();
+  app.innerHTML = `<div class="card"><h3>Nhập danh sách từ Excel</h3><p class="muted">Cột: Mã HS, Họ và tên, Lớp. Nếu không có cột Lớp thì tên sheet là tên lớp. Lớp trùng tên sẽ được thay danh sách mới.</p>
+    <input type="file" id="xl" accept=".xlsx,.xls,.csv"><button class="alt" id="tpl">Tải file mẫu</button></div>` +
+    Object.entries(data.classes).map(([c, l]) => `<details class="card"><summary><b>${esc(c)}</b> — ${l.length} học sinh</summary><table><tr><th>Mã</th><th>Họ và tên</th></tr>${l.map(s => `<tr><td>${esc(s.code)}</td><td>${esc(s.name)}</td></tr>`).join('')}</table><button class="red" data-del="${esc(c)}">Xoá lớp</button></details>`).join('');
+  $('#tpl').onclick = () => sheet([{ 'Mã HS': 'HS001', 'Họ và tên': 'Nguyễn Văn An', 'Lớp': '12A1' }, { 'Mã HS': 'HS002', 'Họ và tên': 'Trần Thị Bình', 'Lớp': '12A1' }], 'mau-danh-sach.xlsx');
+  $('#xl').onchange = guard(async e => {
+    const found = readRoster(XLSX.read(await e.target.files[0].arrayBuffer()));
+    const names = Object.keys(found);
+    if (!names.length) return alert('Không tìm thấy cột "Họ và tên".');
+    if (!confirm('Nhập: ' + names.map(c => `${c} (${found[c].length} HS)`).join(', ') + '?')) return;
+    for (const c of names) await call('saveClass', { cls: c, students: found[c] });
+    await classes();
+  });
+  app.querySelectorAll('[data-del]').forEach(b => b.onclick = guard(async () => { if (confirm('Xoá lớp ' + b.dataset.del + '?')) { await call('deleteClass', { cls: b.dataset.del }); await classes(); } }));
+}
+
+async function results(id) {
+  clearInterval(poll);
+  const exam = data.exams.find(e => e.id === id);
+  app.innerHTML = `<div class="card"><h2>${esc(exam.title)}</h2><button id="ref">Làm mới</button><button class="alt" id="exp">Xuất Excel</button><button class="red" id="clr">Xoá toàn bộ kết quả</button><p class="muted" id="sum"></p><div id="tbl"></div></div>
+    <div class="card ${exam.monitor ? '' : 'hide'}"><h3>Màn hình đang thi (cập nhật 20 giây)</h3><div class="shots" id="shots"></div></div>`;
+  let rows = [], busy = false;
+  const refresh = async () => {
+    if (busy || !$('#tbl')) return;
+    busy = true;
+    try {
+      rows = (await call('results', { id })).rows.sort((a, b) => a.cls.localeCompare(b.cls) || a.name.localeCompare(b.name, 'vi'));
+      const roster = Object.entries(data.classes).filter(([c]) => !exam.classes.length || exam.classes.includes(c)).flatMap(([c, l]) => l.map(s => ({ ...s, cls: c })));
+      const missing = roster.filter(s => !rows.some(r => r.cls === s.cls && r.code === s.code));
+      $('#sum').textContent = `Đã nộp ${rows.filter(r => r.submittedAt).length} · Đang làm ${rows.filter(r => !r.submittedAt).length} · Chưa vào ${missing.length}` + (missing.length && missing.length <= 30 ? ': ' + missing.map(s => `${s.name} (${s.cls})`).join(', ') : '');
+      $('#tbl').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ tên</th><th>Đã làm</th><th>Điểm</th><th>Rời màn hình</th><th>Máy</th><th></th></tr>${rows.map(r => `<tr><td>${esc(r.cls)}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${r.answered}/${r.total}</td><td>${r.score ?? 'đang làm'}</td><td class="${r.violations ? 'err' : ''}">${r.violations}</td><td>${esc(r.device)}</td>
+        <td>${r.submittedAt ? '' : `<button data-f="${r.id}">Thu bài</button>`}<button class="alt" data-r="${r.id}">Cho thi lại</button></td></tr>`).join('')}</table>`;
+      $('#tbl').querySelectorAll('[data-f]').forEach(b => b.onclick = guard(async () => { await call('forceSubmit', { id, attemptId: b.dataset.f }); await refresh(); }));
+      $('#tbl').querySelectorAll('[data-r]').forEach(b => b.onclick = guard(async () => { if (confirm('Xoá bài này và cho thi lại?')) { await call('allowRetake', { id, attemptId: b.dataset.r }); await refresh(); } }));
+      const doing = rows.filter(r => !r.submittedAt);
+      if (exam.monitor && !document.querySelector('.shots img.big')) {
+        const { images } = await call('snapshots', { ids: doing.map(r => r.id) });
+        $('#shots').innerHTML = doing.map(r => `<figure>${/^data:image\/jpeg;base64,[\w+/=]+$/.test(images[r.id] || '') ? `<img src="${images[r.id]}">` : '<div class="opt">Chưa có hình</div>'}<figcaption>${esc(r.name)} — ${esc(r.cls)}</figcaption></figure>`).join('');
+        $('#shots').querySelectorAll('img').forEach(i => i.onclick = () => i.classList.toggle('big'));
+      }
+    } finally { busy = false; }
+  };
+  $('#ref').onclick = guard(refresh);
+  $('#exp').onclick = () => sheet(rows.map(r => ({ 'Lớp': r.cls, 'Mã HS': r.code, 'Họ và tên': r.name, 'Điểm': r.score ?? '', 'Rời màn hình': r.violations, 'Nộp lúc': r.submittedAt ? new Date(r.submittedAt).toLocaleString('vi') : '' })), 'ket-qua.xlsx');
+  $('#clr').onclick = guard(async () => { if (confirm('Xoá toàn bộ bài làm của đề này?')) { await call('clearResults', { id }); await refresh(); } });
+  await refresh();
+  poll = setInterval(() => refresh().catch(() => {}), 20000);
+}
+
+token ? guard(home)() : login();

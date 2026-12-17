@@ -1,0 +1,259 @@
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { redis, getH, setH, allH } from '../lib/store.js';
+import { makeLayout, publicQuestions, grade, review } from '../lib/exam.js';
+
+class Fail extends Error { constructor(m, code = 400) { super(m); this.code = code; } }
+const need = (c, m, code) => { if (!c) throw new Fail(m, code); };
+const norm = s => String(s || '').normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+const password = () => process.env.ADMIN_PASSWORD || '';
+const sign = s => createHmac('sha256', password()).update(s).digest('hex');
+const same = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const examOpen = e => e.open && (!e.opensAt || Date.now() >= e.opensAt) && (!e.closesAt || Date.now() <= e.closesAt);
+
+function checkAdmin(token) {
+  const [exp, mac] = String(token || '').split('.');
+  need(password() && mac && Number(exp) > Date.now() && same(mac, sign(exp)), 'Vui lòng đăng nhập lại.', 401);
+}
+
+async function getAttempt({ examId, attemptId, key }) {
+  const att = await getH('att:' + examId, String(attemptId));
+  need(att && att.key === key, 'Không tìm thấy bài làm (có thể giáo viên đã cho thi lại).', 404);
+  const exam = await getH('exams', examId);
+  need(exam, 'Đề thi không còn tồn tại.', 404);
+  return { att, exam };
+}
+
+async function canSeeAnswers(exam) {
+  if (exam.mode === 'practice' || exam.showAnswers === 'now') return true;
+  if (exam.showAnswers !== 'all') return false;
+  if (!exam.open || (exam.closesAt && Date.now() > exam.closesAt)) return true;
+  // "Khi tất cả thi xong": mọi học sinh trong danh sách các lớp dự thi đã nộp
+  const classes = await allH('classes');
+  const expected = exam.classes.flatMap(c => (classes[c] || []).map(s => norm(c) + '|' + s.code));
+  if (!expected.length) return false;
+  const done = new Set(Object.values(await allH('res:' + exam.id)).map(r => norm(r.cls) + '|' + r.code));
+  return expected.every(k => done.has(k));
+}
+
+async function resultFor(exam, att, res) {
+  const show = await canSeeAnswers(exam);
+  return { name: att.name, cls: att.cls, score: res.score, raw: res.raw, max: res.max, submittedAt: res.at,
+    answersPolicy: exam.showAnswers, review: show ? review(exam, att.layout, res.answers) : null, images: show ? exam.images : {} };
+}
+
+async function finish(exam, att, answers) {
+  const k = 'res:' + exam.id;
+  let res = await getH(k, att.id);
+  if (res) return res;
+  const late = att.deadline && Date.now() > att.deadline + 30000; // quá giờ: chỉ tính bài đã lưu
+  const saved = await getH('ans:' + exam.id, att.id) || [];
+  const final = !late && Array.isArray(answers) ? answers : saved;
+  res = { ...grade(exam, att.layout, final), answers: final, at: Date.now(), name: att.name, cls: att.cls, code: att.code };
+  await redis('HSETNX', k, att.id, JSON.stringify(res));
+  return getH(k, att.id);
+}
+
+const student = {
+  async home() {
+    const [exams, classes] = [await allH('exams'), await allH('classes')];
+    return { classes: Object.keys(classes).sort((a, b) => a.localeCompare(b, 'vi', { numeric: true })),
+      exams: Object.values(exams).filter(examOpen).sort((a, b) => b.createdAt - a.createdAt).map(e => ({
+        id: e.id, title: e.title, subject: e.subject, mode: e.mode, duration: e.duration,
+        classes: e.classes, monitor: e.monitor, count: e.questions.length })) };
+  },
+
+  async start({ examId, name, cls, code, device }, ctx) {
+    const exam = await getH('exams', String(examId));
+    need(exam && examOpen(exam), 'Đề thi đang đóng.');
+    name = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    cls = String(cls || '').trim().slice(0, 20);
+    need(name && cls, 'Em hãy nhập họ tên và lớp.');
+    need(!exam.classes.length || exam.classes.map(norm).includes(norm(cls)), 'Đề này không dành cho lớp ' + cls + '.');
+    const practice = exam.mode === 'practice';
+    const classes = await allH('classes');
+    const className = Object.keys(classes).find(c => norm(c) === norm(cls));
+    let who = norm(name);
+    if (className) {
+      let found = classes[className].filter(s => norm(s.name) === norm(name));
+      if (code) found = found.filter(s => norm(s.code) === norm(code));
+      need(found.length, 'Không tìm thấy em trong danh sách lớp ' + className + '. Hãy nhập đúng họ tên có dấu.');
+      need(found.length === 1, 'NEED_CODE');
+      ({ name, code: who } = found[0]); cls = className;
+    } else need(practice, 'Lớp ' + cls + ' chưa có danh sách. Em báo giáo viên.');
+
+    device = ctx.device || String(device || '').slice(0, 64);
+    need(device, 'Không nhận diện được máy.');
+    const sKey = norm(cls) + '|' + who, id = randomUUID(), key = randomUUID();
+
+    if (!practice) {
+      // Còn bài đang làm trên đúng máy này thì cho làm tiếp
+      const res = await allH('res:' + exam.id);
+      const old = Object.values(await allH('att:' + exam.id)).find(a => a.sKey === sKey && a.device === device && !res[a.id]);
+      if (old && (!old.deadline || Date.now() < old.deadline)) return session(exam, old);
+      if (old) await finish(exam, old);
+      const limit = exam.attemptsPerDevice;
+      const d = await redis('HINCRBY', 'dev:' + exam.id, device, 1);
+      if (d > limit) { await redis('HINCRBY', 'dev:' + exam.id, device, -1); throw new Fail('Máy này đã hết lượt thi đề này.'); }
+      const s = await redis('HINCRBY', 'stu:' + exam.id, sKey, 1);
+      if (s > 1) {
+        await redis('HINCRBY', 'stu:' + exam.id, sKey, -1);
+        await redis('HINCRBY', 'dev:' + exam.id, device, -1);
+        throw new Fail('Em đã vào thi đề này rồi. Nếu gặp sự cố, hãy nhờ giáo viên bấm "Cho thi lại".');
+      }
+    }
+    const att = { id, key, name, cls, code: className ? who : '', sKey, device, layout: makeLayout(exam), startedAt: Date.now(),
+      deadline: exam.duration ? Date.now() + exam.duration * 60000 : 0 };
+    await setH('att:' + exam.id, id, att);
+    return session(exam, att);
+  },
+
+  async resume(b) {
+    const { att, exam } = await getAttempt(b);
+    const res = await getH('res:' + exam.id, att.id);
+    if (res) return { result: await resultFor(exam, att, res) };
+    if (att.deadline && Date.now() > att.deadline) return { result: await resultFor(exam, att, await finish(exam, att)) };
+    return session(exam, att);
+  },
+
+  async save(b) {
+    const { att, exam } = await getAttempt(b);
+    if (await getH('res:' + exam.id, att.id)) return { submitted: true };
+    need(!att.deadline || Date.now() <= att.deadline + 30000, 'Đã hết giờ.');
+    if (Array.isArray(b.answers)) await setH('ans:' + exam.id, att.id, b.answers.slice(0, att.layout.length));
+    return { serverNow: Date.now() };
+  },
+
+  async event(b) {
+    const { att, exam } = await getAttempt(b);
+    return { violations: await redis('HINCRBY', 'vio:' + exam.id, att.id, 1) };
+  },
+
+  async snapshot(b) {
+    const { att } = await getAttempt(b);
+    need(typeof b.image === 'string' && b.image.startsWith('data:image/jpeg;base64,') && b.image.length < 150000, 'Ảnh không hợp lệ.');
+    await redis('SET', 'snap:' + att.id, b.image);
+    await redis('EXPIRE', 'snap:' + att.id, 900);
+    return {};
+  },
+
+  async submit(b) {
+    const { att, exam } = await getAttempt(b);
+    return { result: await resultFor(exam, att, await finish(exam, att, b.answers)) };
+  },
+
+  async login({ password: p }, ctx) {
+    need(password().length >= 8, 'Chưa đặt biến ADMIN_PASSWORD (ít nhất 8 ký tự) trên Vercel.');
+    const k = 'fail:' + ctx.ip;
+    need(Number(await redis('GET', k) || 0) < 8, 'Sai quá nhiều lần. Thử lại sau 10 phút.', 429);
+    if (!same(sign(String(p)), sign(password()))) {
+      await redis('INCR', k); await redis('EXPIRE', k, 600);
+      throw new Fail('Sai mật khẩu.', 401);
+    }
+    const exp = String(Date.now() + 12 * 3600000);
+    return { token: exp + '.' + sign(exp) };
+  }
+};
+
+function session(exam, att) {
+  return getH('ans:' + exam.id, att.id).then(answers => ({
+    attemptId: att.id, key: att.key, examId: exam.id, title: exam.title, mode: exam.mode, monitor: exam.monitor,
+    name: att.name, cls: att.cls, deadline: att.deadline, serverNow: Date.now(), answers: answers || [],
+    images: exam.images, questions: publicQuestions(exam, att.layout) }));
+}
+
+const clearExam = id => redis('DEL', 'att:' + id, 'res:' + id, 'ans:' + id, 'vio:' + id, 'dev:' + id, 'stu:' + id);
+
+const admin = {
+  async overview() {
+    const exams = Object.values(await allH('exams')).sort((a, b) => b.createdAt - a.createdAt);
+    return { classes: await allH('classes'), exams: exams.map(({ questions, images, ...e }) => ({ ...e, count: questions.length })) };
+  },
+  async getExam({ id }) { return { exam: await getH('exams', id) }; },
+  async saveClass({ cls, students }) {
+    cls = String(cls || '').trim().slice(0, 20);
+    need(cls && Array.isArray(students) && students.length, 'Thiếu tên lớp hoặc danh sách.');
+    const seen = new Set();
+    const list = students.map((s, i) => ({ code: String(s.code || i + 1).trim(), name: String(s.name || '').trim().replace(/\s+/g, ' ') })).filter(s => s.name);
+    for (const s of list) { need(!seen.has(norm(s.code)), 'Trùng mã học sinh: ' + s.code); seen.add(norm(s.code)); }
+    await setH('classes', cls, list);
+    return { count: list.length };
+  },
+  async deleteClass({ cls }) { await redis('HDEL', 'classes', cls); return {}; },
+  async saveExam({ exam: e }) {
+    need(e && String(e.title || '').trim(), 'Đề chưa có tên.');
+    need(Array.isArray(e.questions) && e.questions.length, 'Đề chưa có câu hỏi.');
+    e.questions.forEach((q, i) => {
+      const ok = q.q && (q.type === 'mc' ? q.opts?.length > 1 && q.ans >= 0 && q.ans < q.opts.length
+        : q.type === 'tf' ? q.items?.length > 1 && q.items.every(x => typeof x.v === 'boolean')
+        : q.type === 'sa' && String(q.ans ?? '') !== '');
+      need(ok, 'Câu ' + (i + 1) + ' chưa hợp lệ.');
+    });
+    const old = e.id ? await getH('exams', e.id) : null;
+    const num = (v, d) => Number(v) >= 0 && v !== '' && v != null ? Number(v) : d;
+    const out = { id: old?.id || randomUUID().slice(0, 8), createdAt: old?.createdAt || Date.now(),
+      title: String(e.title).trim(), subject: String(e.subject || ''), mode: e.mode === 'practice' ? 'practice' : 'exam',
+      duration: num(e.duration, 45), classes: (e.classes || []).map(String), open: !!e.open,
+      shuffleQ: !!e.shuffleQ, shuffleA: !!e.shuffleA, monitor: e.mode !== 'practice' && !!e.monitor,
+      attemptsPerDevice: Math.max(1, num(e.attemptsPerDevice, 1)),
+      showAnswers: ['now', 'never', 'all'].includes(e.showAnswers) ? e.showAnswers : 'never',
+      opensAt: num(e.opensAt, 0), closesAt: num(e.closesAt, 0),
+      points: { mc: num(e.points?.mc, .25), tf: num(e.points?.tf, 1), sa: num(e.points?.sa, .25) },
+      questions: e.questions, images: e.images || {} };
+    // Đổi nội dung đề khi đã có bài làm sẽ làm sai việc chấm
+    if (old && JSON.stringify(old.questions) !== JSON.stringify(out.questions))
+      need(!Object.keys(await allH('att:' + old.id)).length, 'Đề đã có bài làm, không sửa được câu hỏi. Hãy tạo đề mới hoặc xoá kết quả.');
+    await setH('exams', out.id, out);
+    return { id: out.id };
+  },
+  async toggle({ id }) {
+    const e = await getH('exams', id); need(e, 'Không có đề.');
+    e.open = !e.open; if (e.open) e.closesAt = 0;
+    await setH('exams', id, e); return {};
+  },
+  async deleteExam({ id }) { await redis('HDEL', 'exams', id); await clearExam(id); return {}; },
+  async clearResults({ id }) { await clearExam(id); return {}; },
+  async results({ id }) {
+    const [att, res, ans, vio] = [await allH('att:' + id), await allH('res:' + id), await allH('ans:' + id), await allH('vio:' + id)];
+    const exam = await getH('exams', id);
+    return { rows: Object.values(att).map(a => ({ id: a.id, name: a.name, cls: a.cls, code: a.code, device: a.device.slice(0, 8),
+      startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, violations: vio[a.id] || 0,
+      answered: (ans[a.id] || []).filter(x => x !== null && x !== '').length, total: exam.questions.length })) };
+  },
+  async snapshots({ ids }) {
+    const images = {};
+    for (const i of (ids || []).slice(0, 60)) images[i] = await redis('GET', 'snap:' + i);
+    return { images };
+  },
+  async forceSubmit({ id, attemptId }) {
+    const att = await getH('att:' + id, attemptId); need(att, 'Không có bài.');
+    await finish(await getH('exams', id), att); return {};
+  },
+  async allowRetake({ id, attemptId }) {
+    const att = await getH('att:' + id, attemptId); need(att, 'Không có bài.');
+    for (const p of ['att:', 'res:', 'ans:', 'vio:']) await redis('HDEL', p + id, attemptId);
+    await redis('HDEL', 'stu:' + id, att.sKey);
+    if (Number(await redis('HGET', 'dev:' + id, att.device)) > 0) await redis('HINCRBY', 'dev:' + id, att.device, -1);
+    return {};
+  }
+};
+
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    need(req.method === 'POST', 'Chỉ nhận POST.', 405);
+    const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
+    const action = String(body.action);
+    // Đánh dấu máy bằng cookie (kèm mã lưu trong trình duyệt)
+    let device = /(?:^|;\s*)dv=([\w-]{8,64})/.exec(req.headers.cookie || '')?.[1];
+    if (!device && /^[\w-]{8,64}$/.test(body.device || '')) device = body.device;
+    if (device) res.setHeader('Set-Cookie', `dv=${device}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax`);
+    const ctx = { device, ip: String(req.headers['x-forwarded-for'] || 'x').split(',')[0] };
+    let fn;
+    if (Object.hasOwn(student, action)) fn = student[action];
+    else { need(Object.hasOwn(admin, action), 'Yêu cầu không hợp lệ.'); checkAdmin(body.token); fn = admin[action]; }
+    res.status(200).json(await fn(body, ctx));
+  } catch (e) {
+    if (!e.code) console.error(e);
+    res.status(e.code || 500).json({ error: e.message });
+  }
+}
