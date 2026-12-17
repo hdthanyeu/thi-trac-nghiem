@@ -19,8 +19,23 @@ async function home() {
       <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><p class="err" id="err"></p></div>
     <div class="columns">
       <section class="side exam"><h2>📝 Thi, kiểm tra</h2>${list('exam')}</section>
-      <section class="side practice"><h2>📚 Ôn tập</h2>${list('practice')}</section></div>`;
+      <section class="side practice"><h2>📚 Ôn tập</h2><h3>Tài liệu học</h3>${h.lessons.map(l => `
+        <div class="card item"><b>${esc(l.title)}</b><div class="muted">${esc([l.subject, l.classes.length ? 'Lớp ' + l.classes.join(', ') : ''].filter(Boolean).join(' · '))}</div>
+        <button data-lesson="${l.id}">Xem bài</button></div>`).join('') || '<p class="muted">Chưa có tài liệu.</p>'}
+        <h3>Đề luyện tập</h3>${list('practice')}</section></div>`;
+  app.querySelectorAll('button[data-lesson]').forEach(b => b.onclick = () => openLesson(b.dataset.lesson));
   app.querySelectorAll('button[data-id]').forEach(b => b.onclick = () => start(b));
+}
+
+async function openLesson(id) {
+  try {
+    const { lesson } = await api('lesson', { id });
+    document.body.classList.remove('home');
+    $('#title').textContent = 'Ôn tập';
+    app.innerHTML = '<button class="alt" id="back">← Về trang chủ</button>' + lessonView(lesson);
+    mathify(app); scrollTo(0, 0);
+    $('#back').onclick = () => { $('#title').textContent = 'Thi trắc nghiệm online'; home(); };
+  } catch (e) { alert(e.message); }
 }
 
 async function askScreen() {

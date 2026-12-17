@@ -56,10 +56,17 @@ async function finish(exam, att, answers) {
 const student = {
   async home() {
     const [exams, classes] = [await allH('exams'), await allH('classes')];
-    return { classes: Object.keys(classes).sort((a, b) => a.localeCompare(b, 'vi', { numeric: true })),
+    const lessons = Object.values(await allH('lessons')).filter(l => l.published).sort((a, b) => b.createdAt - a.createdAt);
+    return { lessons, classes: Object.keys(classes).sort((a, b) => a.localeCompare(b, 'vi', { numeric: true })),
       exams: Object.values(exams).filter(examOpen).sort((a, b) => b.createdAt - a.createdAt).map(e => ({
         id: e.id, title: e.title, subject: e.subject, mode: e.mode, duration: e.duration,
         classes: e.classes, monitor: e.monitor, count: e.questions.length })) };
+  },
+
+  async lesson({ id }) {
+    const meta = await getH('lessons', String(id));
+    need(meta && meta.published, 'Tài liệu không còn được mở.', 404);
+    return { lesson: { ...meta, ...JSON.parse(await redis('GET', 'lesson:' + meta.id) || '{}') } };
   },
 
   async start({ examId, name, cls, code, device }, ctx) {
@@ -164,6 +171,24 @@ function session(exam, att) {
 const clearExam = id => redis('DEL', 'att:' + id, 'res:' + id, 'ans:' + id, 'vio:' + id, 'dev:' + id, 'stu:' + id);
 
 const admin = {
+  async lessons() { return { lessons: Object.values(await allH('lessons')).sort((a, b) => b.createdAt - a.createdAt) }; },
+  async getLesson({ id }) {
+    const meta = await getH('lessons', String(id)); need(meta, 'Không có tài liệu.');
+    return { lesson: { ...meta, ...JSON.parse(await redis('GET', 'lesson:' + meta.id) || '{}') } };
+  },
+  async saveLesson({ lesson: l }) {
+    need(l && String(l.title || '').trim(), 'Tài liệu chưa có tên.');
+    const body = JSON.stringify({ text: String(l.text || ''), images: l.images || {},
+      videos: (l.videos || []).map(v => String(v).trim()).filter(v => /^https:\/\//.test(v)).slice(0, 30) });
+    need(body.length <= 900000, 'Tài liệu quá nặng. Hãy bớt ảnh hoặc tách thành nhiều bài.');
+    const old = l.id ? await getH('lessons', String(l.id)) : null;
+    const meta = { id: old?.id || randomUUID().slice(0, 8), createdAt: old?.createdAt || Date.now(), title: String(l.title).trim().slice(0, 150),
+      subject: String(l.subject || '').slice(0, 50), classes: (l.classes || []).map(String), published: !!l.published };
+    await redis('SET', 'lesson:' + meta.id, body);
+    await setH('lessons', meta.id, meta);
+    return { id: meta.id };
+  },
+  async deleteLesson({ id }) { await redis('HDEL', 'lessons', String(id)); await redis('DEL', 'lesson:' + id); return {}; },
   async overview() {
     const exams = Object.values(await allH('exams')).sort((a, b) => b.createdAt - a.createdAt);
     return { classes: await allH('classes'), exams: exams.map(({ questions, images, ...e }) => ({ ...e, count: questions.length })) };

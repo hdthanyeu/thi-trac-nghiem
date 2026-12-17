@@ -19,7 +19,8 @@ function login() {
 
 async function load() {
   clearInterval(poll);
-  $('#nav').innerHTML = '<button class="alt" id="n1">Đề thi</button><button class="alt" id="n2">Lớp học</button><button class="alt" id="n3">Thoát</button>';
+  $('#nav').innerHTML = '<button class="alt" id="n1">Đề thi</button><button class="alt" id="n2">Lớp học</button><button class="alt" id="n4">Tài liệu ôn tập</button><button class="alt" id="n3">Thoát</button>';
+  $('#n4').onclick = guard(lessons);
   $('#n1').onclick = guard(home); $('#n2').onclick = guard(classes);
   $('#n3').onclick = () => { token = null; store.set('token', null); login(); };
   data = await call('overview');
@@ -78,9 +79,10 @@ async function readDocx(file, images) {
   });
   const r = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() }, { styleMap: ['u => u'], transformDocument });
   const doc = new DOMParser().parseFromString(r.value, 'text/html');
-  let n = Object.keys(images).length;
+  let n = 0;
   for (const img of doc.querySelectorAll('img')) {
-    const k = 'h' + (++n);
+    while (images['h' + (++n)]);
+    const k = 'h' + n;
     try { images[k] = await shrink(img.src); img.replaceWith(`[[img:${k}]]`); } catch { img.replaceWith('[hình không đọc được]'); }
   }
   // Phương án được gạch chân nghĩa là đáp án đúng
@@ -220,6 +222,56 @@ async function results(id) {
   $('#clr').onclick = guard(async () => { if (confirm('Xoá toàn bộ bài làm của đề này?')) { await call('clearResults', { id }); await refresh(); } });
   await refresh();
   poll = setInterval(() => refresh().catch(() => {}), 20000);
+}
+
+async function lessons() {
+  await load();
+  const { lessons: list } = await call('lessons');
+  app.innerHTML = '<button id="new">+ Thêm tài liệu</button>' + (list.map(l => `<div class="card"><b>${esc(l.title)}</b>
+    <div class="muted">${esc(l.subject)} · ${l.published ? '🟢 Học sinh đang xem được' : '⚪ Đang ẩn'}</div>
+    <div data-id="${l.id}"><button data-a="edit" class="alt">Sửa</button><button data-a="del" class="red">Xoá</button></div></div>`).join('') || '<p class="muted">Chưa có tài liệu nào.</p>');
+  $('#new').onclick = () => editLesson();
+  app.querySelectorAll('[data-a]').forEach(b => b.onclick = guard(async () => {
+    const id = b.parentElement.dataset.id;
+    if (b.dataset.a === 'edit') editLesson((await call('getLesson', { id })).lesson);
+    else if (confirm('Xoá tài liệu này?')) { await call('deleteLesson', { id }); await lessons(); }
+  }));
+}
+
+function editLesson(x = { published: true, classes: [], images: {}, videos: [], text: '' }) {
+  const images = { ...x.images };
+  app.innerHTML = `<div class="card"><h2>${x.id ? 'Sửa tài liệu' : 'Thêm tài liệu ôn tập'}</h2><div class="grid">
+    <label>Tên bài<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" value="${esc(x.subject || '')}"></label></div>
+    <p><b>Dành cho lớp</b> (chỉ để ghi chú)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
+    <label>Nội dung<textarea id="text" placeholder="Gõ hoặc dán nội dung ôn tập">${esc(x.text)}</textarea></label>
+    <label>Chèn hình ảnh (đặt con trỏ vào chỗ muốn chèn rồi chọn ảnh)<input type="file" id="pics" accept="image/*" multiple></label>
+    <label>Hoặc lấy nội dung từ file Word (.docx)<input type="file" id="word" accept=".docx"></label>
+    <label>Video: mỗi dòng một đường link YouTube hoặc Google Drive<textarea id="videos" style="min-height:90px">${esc(x.videos.join('\n'))}</textarea></label>
+    <label><input type="checkbox" id="pub" ${x.published ? 'checked' : ''}>Cho học sinh xem</label>
+    <button class="alt" id="prev">Xem trước</button><button id="save">Lưu tài liệu</button></div><div id="preview"></div>`;
+  const read = () => ({ id: x.id, title: $('#title').value, subject: $('#subject').value, text: $('#text').value,
+    classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), published: $('#pub').checked,
+    videos: $('#videos').value.split(/\s+/).filter(Boolean),
+    images: Object.fromEntries(Object.entries(images).filter(([k]) => $('#text').value.includes(`[[img:${k}]]`))) });
+  const insert = s => { const t = $('#text'); t.setRangeText(s, t.selectionStart, t.selectionEnd, 'end'); };
+  $('#pics').onchange = guard(async e => {
+    let i = 0;
+    for (const f of e.target.files) {
+      const url = URL.createObjectURL(f), k = 'a' + Date.now().toString(36) + (i++);
+      try { images[k] = await shrink(url); insert(`\n[[img:${k}]]\n`); } finally { URL.revokeObjectURL(url); }
+    }
+    e.target.value = '';
+  });
+  $('#word').onchange = guard(async e => {
+    const f = e.target.files[0]; if (!f) return;
+    insert(await readDocx(f, images)); e.target.value = '';
+  });
+  $('#prev').onclick = () => {
+    const l = read(), bad = l.videos.filter(v => !v.startsWith('https://'));
+    if (bad.length) alert('Đường link phải bắt đầu bằng https:// — ' + bad.join(', '));
+    $('#preview').innerHTML = lessonView(l); mathify($('#preview'));
+  };
+  $('#save').onclick = guard(async () => { await call('saveLesson', { lesson: read() }); await lessons(); });
 }
 
 token ? guard(home)() : login();

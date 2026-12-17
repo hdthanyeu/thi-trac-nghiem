@@ -40,3 +40,11 @@ assert.equal((await call('results', { token, id })).rows.length, 2);
 await call('allowRetake', { token, id, attemptId: a.attemptId });
 assert.equal((await call('start', { examId: id, name: 'Nguyễn Văn An', cls: '12A1', device: 'device-0001' })).code, 200);
 console.log('TẤT CẢ KIỂM TRA ĐẠT');
+
+const l = await call('saveLesson', { token, lesson: { title: 'Bài 1', text: 'Nội dung', videos: ['https://youtu.be/abcdefghijk', 'javascript:alert(1)'], published: true } });
+assert.equal((await call('home')).lessons.length, 1);
+assert.deepEqual((await call('lesson', { id: l.id })).lesson.videos, ['https://youtu.be/abcdefghijk']);
+await call('saveLesson', { token, lesson: { id: l.id, title: 'Bài 1', published: false } });
+assert.equal((await call('lesson', { id: l.id })).code, 404);
+assert.equal((await call('saveLesson', { lesson: { title: 'x' } })).code, 401);
+console.log('KIỂM TRA TÀI LIỆU ĐẠT');
