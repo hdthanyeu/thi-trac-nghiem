@@ -70,7 +70,13 @@ async function shrink(src) {
 }
 
 async function readDocx(file, images) {
-  const r = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() }, { styleMap: ['u => u'] });
+  // Đoạn văn thụt lề bằng thước của Word: đổi thành dấu cách để giữ thụt đầu dòng
+  const transformDocument = mammoth.transforms.paragraph(p => {
+    const spaces = Math.round(Number(p.indent?.start || 0) / 180);
+    if (!(spaces > 0) || p.numbering) return p;
+    return { ...p, children: [{ type: 'run', children: [{ type: 'text', value: ' '.repeat(Math.min(spaces, 24)) }] }, ...p.children] };
+  });
+  const r = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() }, { styleMap: ['u => u'], transformDocument });
   const doc = new DOMParser().parseFromString(r.value, 'text/html');
   let n = Object.keys(images).length;
   for (const img of doc.querySelectorAll('img')) {
@@ -85,6 +91,8 @@ async function readDocx(file, images) {
     const direct = /^\s*[A-Da-d]\s*([.)]|$)/.test(t) && (!pre.trim() || /\s$/.test(pre));
     if (direct) u.prepend('*');
   }
+  // Xuống dòng mềm (Shift+Enter)
+  for (const br of doc.querySelectorAll('br')) br.replaceWith('\n');
   return [...doc.body.querySelectorAll('p,li,h1,h2,h3,h4')].map(p => p.textContent).join('\n');
 }
 

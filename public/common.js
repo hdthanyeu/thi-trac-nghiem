@@ -1,8 +1,23 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const rich = (s, images) => esc(s).replace(/\[\[img:(\w+)\]\]/g, (m, k) =>
+// Các dòng mã lập trình (từ dòng thứ hai) được hiển thị trong khung chữ đều nét
+const isCode = l => /^(\s{2,}|\t)\S/.test(l) || /^\s*(def |for .+:|while .+:|if .+:|elif |else:|print\(|return\b|import |from \w+ import|class \w+|#|<\/?[a-z!]|SELECT |FROM |WHERE )/.test(l)
+  || /^\s*[A-Za-z_][\w\[\]]*\s*([-+*\/]?=)(?!=)[^$]*$/.test(l) || /^\s*[A-Za-z_][\w.]*\(.*\)\s*;?$/.test(l);
+function blocks(s) {
+  let out = '', code = [], text = [];
+  const flush = () => {
+    if (code.length) out += (text.length ? esc(text.join('\n')) : '') + `<code class="block">${esc(code.join('\n'))}</code>`, text = [], code = [];
+  };
+  String(s ?? '').split('\n').forEach((l, i) => {
+    if (i && isCode(l)) code.push(l);
+    else { flush(); text.push(l); }
+  });
+  flush();
+  return out + esc(text.join('\n'));
+}
+const rich = (s, images) => blocks(s).replace(/\[\[img:(\w+)\]\]/g, (m, k) =>
   /^data:image\/(png|jpeg|gif);base64,[\w+/=]+$/.test(images?.[k] || '') ? `<img src="${images[k]}" alt="hình">` : '');
-const mathify = el => window.renderMathInElement && renderMathInElement(el, { delimiters: [
+const mathify = el => window.renderMathInElement && renderMathInElement(el, { ignoredTags: ['script', 'style', 'textarea', 'pre', 'code'], delimiters: [
   { left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false });
 async function api(action, data = {}) {
   const r = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...data }) });

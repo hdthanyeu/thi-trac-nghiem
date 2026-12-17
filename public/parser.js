@@ -25,8 +25,9 @@
       }
       questions.push(q); cur = null;
     };
-    for (let line of lines) {
-      line = line.trim();
+    for (let raw of lines) {
+      raw = raw.replace(/\u00a0/g, ' ').trimEnd(); // giữ thụt đầu dòng cho đoạn mã lập trình
+      const line = raw.trim();
       if (!line) continue;
       let m;
       if ((m = /^Câu\s*\d+\s*[.:)]?\s*(.*)$/i.exec(line))) { close(); cur = { q: m[1], opts: [], items: [] }; last = null; }
@@ -35,8 +36,8 @@
       else if ((m = /^Đáp\s*án\s*[:.]\s*(.+)$/i.exec(line))) cur.key = m[1];
       else if ((m = /^(\*)?\s*([A-D])[.)]\s*(.*)$/.exec(line))) cur.opts.push(last = { t: m[3], mark: !!m[1] });
       else if ((m = /^(\*)?\s*([a-d])\)\s*(.*)$/.exec(line))) cur.items.push(last = { t: m[3], mark: !!m[1] });
-      else if (last) last.t += '\n' + line;
-      else cur.q += (cur.q ? '\n' : '') + line;
+      else if (last) last.t += (last.t ? '\n' : '') + (last.t ? raw : line);
+      else cur.q += cur.q ? '\n' + raw : line;
     }
     close();
     return { questions, errors };
