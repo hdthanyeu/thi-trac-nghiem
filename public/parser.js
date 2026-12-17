@@ -2,36 +2,42 @@
 (function (root) {
   function parseExam(text) {
     const questions = [], errors = [];
-    let cur = null, last = null;
+    let cur = null, last = null, skipped = 0;
     const lines = String(text).normalize('NFC').replace(/\r/g, '')
       // tách các phương án viết trên cùng một dòng
       .replace(/[ \t]+(?=\*?[B-D][.)][ \t])/g, '\n').split('\n');
     const close = () => {
       if (!cur) return;
-      const n = questions.length + 1, key = (cur.key || '').trim();
-      let q = null;
+      const key = (cur.key || '').trim();
+      let q = null, bad = '';
       if (cur.opts.length) {
         let ans = cur.opts.findIndex(o => o.mark);
         if (/^[A-Da-d]$/.test(key)) ans = 'ABCD'.indexOf(key.toUpperCase());
-        if (ans < 0 || cur.opts.length < 2) errors.push('Câu ' + n + ': chưa đánh dấu đáp án đúng.');
+        if (cur.opts.length < 2) bad = 'chỉ có 1 phương án';
+        else if (ans < 0 || ans >= cur.opts.length) bad = 'chưa đánh dấu đáp án đúng';
         q = { type: 'mc', q: cur.q, opts: cur.opts.map(o => o.t), ans };
       } else if (cur.items.length) {
         const k = key.toUpperCase().replace(/[^ĐDS]/g, '');
         q = { type: 'tf', q: cur.q, items: cur.items.map((o, i) => ({ t: o.t, v: k.length === cur.items.length ? k[i] !== 'S' : o.mark })) };
-        if (key && k.length !== cur.items.length) errors.push('Câu ' + n + ': đáp án Đúng/Sai cần đủ ' + cur.items.length + ' ký tự.');
+        if (cur.items.length < 2) bad = 'chỉ có 1 ý';
+        else if (key && k.length !== cur.items.length) bad = 'đáp án Đúng/Sai cần đủ ' + cur.items.length + ' ký tự';
+        else if (!key && !cur.items.some(o => o.mark)) bad = 'chưa đánh dấu ý Đúng/Sai (nếu cả ' + cur.items.length + ' ý đều sai, thêm dòng "Đáp án: ' + 'S'.repeat(cur.items.length) + '")';
       } else {
-        if (!key) errors.push('Câu ' + n + ': thiếu phương án hoặc dòng "Đáp án:".');
+        if (!key) bad = 'thiếu phương án hoặc dòng "Đáp án:"';
         q = { type: 'sa', q: cur.q, ans: key };
       }
-      questions.push(q); cur = null;
+      // Câu lỗi được bỏ qua để các câu còn lại vẫn nạp được
+      if (bad || !cur.q) errors.push('Câu thứ ' + (++skipped + questions.length) + ' (' + cur.head + '): ' + (bad || 'không có nội dung') + '.');
+      else questions.push(q);
+      cur = null;
     };
     for (let raw of lines) {
       raw = raw.replace(/\u00a0/g, ' ').trimEnd(); // giữ thụt đầu dòng cho đoạn mã lập trình
       const line = raw.trim();
       if (!line) continue;
       let m;
-      if ((m = /^Câu\s*\d+\s*[.:)]?\s*(.*)$/i.exec(line))) { close(); cur = { q: m[1], opts: [], items: [] }; last = null; }
-      else if (/^PHẦN\s+[IVX\d]+/i.test(line)) { close(); }
+      if ((m = /^Câu\s*\d+\s*[.:)]?\s*(.*)$/i.exec(line))) { close(); cur = { head: line.length > 60 ? line.slice(0, 60) + '…' : line, q: m[1], opts: [], items: [] }; last = null; }
+      else if (/^PHẦN\s+[IVX\d]+/i.test(line) || /^[-–— ]*(HẾT|HƯỚNG DẪN CHẤM.*|BẢNG ĐÁP ÁN.*|ĐÁP ÁN VÀ .*)[-–— ]*$/.test(line)) { close(); }
       else if (!cur) continue;
       else if ((m = /^Đáp\s*án\s*[:.]\s*(.+)$/i.exec(line))) cur.key = m[1];
       else if ((m = /^(\*)?\s*([A-D])[.)]\s*(.*)$/.exec(line))) cur.opts.push(last = { t: m[3], mark: !!m[1] });

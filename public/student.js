@@ -7,7 +7,7 @@ async function home() {
   cleanup();
   const h = await api('home');
   const list = m => h.exams.filter(e => e.mode === m).map(e => `
-    <div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}</div>
+    <div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}${e.maxViolations ? ` · Rời màn hình ${e.maxViolations} lần sẽ bị thu bài` : ''}</div>
     <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}" data-phone="${e.allowPhone ? 1 : ''}">${m === 'exam' ? 'Vào thi' : 'Luyện tập'}</button></div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>';
   document.body.classList.add('home');
   app.innerHTML = `<div class="hero"><a class="teacher" href="/admin.html">Giáo viên</a>
@@ -69,12 +69,22 @@ const isDone = (q, a) => q.type === 'tf' ? !!a && q.items.every((_, i) => typeof
 
 function open_(data) {
   S = data; submitting = false;
+  clearInterval(timer); clearInterval(saver);
   document.body.classList.remove('home');
   const local = store.get('ans:' + S.attemptId);
   answers = S.questions.map((_, i) => local?.[i] ?? S.answers[i] ?? null);
   store.set('current', ids());
   $('#title').textContent = `${S.title} — ${S.name} (${S.cls})`;
   $('#adminLink').classList.add('hide');
+  const offset = S.serverNow - Date.now();
+  if (S.deadline) {
+    const tick = () => {
+      const s = Math.max(0, Math.round((S.deadline - Date.now() - offset) / 1000));
+      $('#timer').textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+      if (!s) submit();
+    };
+    timer = setInterval(tick, 1000); tick();
+  }
   if (S.monitor && !stream && !(isPhone && S.allowPhone)) return resumeGate();
   let lastType = '';
   app.innerHTML = `<div class="card nav">${S.questions.map((_, i) => `<button data-go="${i}">${i + 1}</button>`).join('')}</div>` +
@@ -99,20 +109,13 @@ function open_(data) {
   app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => $('#c' + b.dataset.go).scrollIntoView({ behavior: 'smooth', block: 'center' }));
   $('#submit').onclick = () => {
     const left = S.questions.filter((q, j) => !isDone(q, answers[j])).length;
-    if (confirm(left ? `Còn ${left} câu chưa làm xong. Vẫn nộp bài?` : 'Em chắc chắn nộp bài?')) submit();
+    const ok = confirm(left ? `Còn ${left} câu chưa làm xong. Vẫn nộp bài?` : 'Em chắc chắn nộp bài?');
+    lastWarn = Date.now(); // hộp thoại hỏi nộp bài không tính là rời màn hình
+    if (ok) submit();
   };
-  const offset = S.serverNow - Date.now();
-  if (S.deadline) {
-    const tick = () => {
-      const s = Math.max(0, Math.round((S.deadline - Date.now() - offset) / 1000));
-      $('#timer').textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
-      if (!s) submit();
-    };
-    timer = setInterval(tick, 1000); tick();
-  }
   saver = setInterval(save, 30000);
   if (stream) {
-    stream.getVideoTracks()[0].onended = () => { stream = null; violation(); cleanup(); resumeGate(); };
+    stream.getVideoTracks()[0].onended = () => { stream = null; violation(); clearInterval(saver); clearInterval(shooter); resumeGate(); };
     startShots();
   }
 }
@@ -150,7 +153,14 @@ function startShots() {
 async function violation() {
   if (!S || S.mode !== 'exam' || submitting || Date.now() - lastWarn < 1500 || !$('#timer')) return;
   lastWarn = Date.now();
-  try { const r = await api('event', ids()); if ($('#status')) $('#status').innerHTML = `<span class="err">Cảnh báo: em đã rời màn hình thi ${r.violations} lần.</span>`; } catch {}
+  try {
+    const r = await api('event', { ...ids(), answers });
+    if (r.result) { submitting = true; return showResult(r.result); }
+    const msg = `Cảnh báo: em đã rời màn hình thi ${r.violations} lần.` + (r.max ? ` Đủ ${r.max} lần bài sẽ tự động bị thu.` : '');
+    let w = $('#warn');
+    if (!w) { w = document.createElement('div'); w.id = 'warn'; document.body.append(w); }
+    w.textContent = msg + ' (Bấm để đóng)'; w.onclick = () => w.remove();
+  } catch {}
 }
 document.addEventListener('visibilitychange', () => document.hidden && violation());
 window.addEventListener('blur', violation);
@@ -168,10 +178,10 @@ function stopStream() { stream?.getTracks().forEach(t => { t.onended = null; t.s
 function cleanup() { clearInterval(timer); clearInterval(saver); clearInterval(shooter); $('#timer').textContent = ''; }
 
 function showResult(r) {
-  cleanup(); stopStream(); document.body.classList.remove('home'); if (document.fullscreenElement) document.exitFullscreen();
+  cleanup(); stopStream(); $('#warn')?.remove(); document.body.classList.remove('home'); if (document.fullscreenElement) document.exitFullscreen();
   const saved = ids();
   const wait = r.review ? '' : r.answersPolicy === 'all' ? 'Đáp án sẽ mở khi tất cả thi xong.' : 'Giáo viên không công bố đáp án.';
-  app.innerHTML = `<div class="card"><h2>Đã nộp bài</h2><p>${esc(r.name)} — ${esc(r.cls)}</p><div class="score">${r.score}</div><p class="muted">${wait}</p>
+  app.innerHTML = `<div class="card"><h2>Đã nộp bài</h2><p>${esc(r.name)} — ${esc(r.cls)}</p>${r.reason === 'violation' ? '<p class="err">Bài bị thu tự động do em rời màn hình thi quá số lần cho phép.</p>' : ''}<div class="score">${r.score}</div><p class="muted">${wait}</p>
     ${!r.review && r.answersPolicy === 'all' ? '<button id="again">Kiểm tra đáp án</button>' : ''}<button class="alt" id="home">Về trang chủ</button></div>` + (r.review ? answerView(r) : '');
   mathify(app);
   $('#home').onclick = () => { store.set('current', null); S = null; location.reload(); };

@@ -45,7 +45,7 @@ async function home() {
 
 function toText(e) {
   return e.questions.map((q, i) => `Câu ${i + 1}. ${q.q}\n` + (q.type === 'mc' ? q.opts.map((o, k) => `${k === q.ans ? '*' : ''}${'ABCD'[k]}. ${o}`).join('\n')
-    : q.type === 'tf' ? q.items.map((x, k) => `${x.v ? '*' : ''}${'abcd'[k]}) ${x.t}`).join('\n') : `Đáp án: ${q.ans}`)).join('\n\n');
+    : q.type === 'tf' ? q.items.map((x, k) => `${x.v ? '*' : ''}${'abcd'[k]}) ${x.t}`).join('\n') : `Đáp án: ${q.ans}`) + (q.type === 'tf' && !q.items.some(x => x.v) ? '\nĐáp án: ' + 'S'.repeat(q.items.length) : '')).join('\n\n');
 }
 
 const SAMPLE = `Câu 1. Đạo hàm của hàm số $y = x^2$ là
@@ -103,6 +103,7 @@ function edit(e) {
   clearInterval(poll);
   const x = e || { mode: 'exam', duration: 45, classes: [], shuffleQ: true, shuffleA: true, monitor: true, allowPhone: true, showAnswers: 'all', points: { mc: .25, tf: 1, sa: .25 }, images: {} };
   let images = { ...x.images };
+  const pick = x.pick || {};
   const local = t => t ? new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
   const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
   const chk = (id, on, label) => `<label><input type="checkbox" id="${id}" ${on ? 'checked' : ''}>${label}</label>`;
@@ -116,6 +117,9 @@ function edit(e) {
     <label>Điểm mỗi câu Phần I<input type="number" step="0.05" id="pmc" value="${x.points.mc}"></label>
     <label>Điểm mỗi câu Phần II<input type="number" step="0.05" id="ptf" value="${x.points.tf}"></label>
     <label>Điểm mỗi câu Phần III (Toán: 0.5)<input type="number" step="0.05" id="psa" value="${x.points.sa}"></label></div>
+    <p><b>Số câu mỗi học sinh làm</b> <span class="muted">(rút ngẫu nhiên từ ngân hàng đề; để trống = lấy tất cả, 0 = bỏ phần đó)</span></p><div class="grid">
+    ${[['mc', 'I'], ['tf', 'II'], ['sa', 'III']].map(([t, r]) => `<label>Số câu Phần ${r}<input type="number" min="0" step="1" id="n${t}" value="${pick[t] ?? ''}" placeholder="Tất cả"></label>`).join('')}
+    <label>Rời màn hình mấy lần thì tự thu bài (0 = không thu)<input type="number" min="0" step="1" id="maxVio" value="${x.maxViolations ?? 2}"></label></div>
     <p><b>Lớp được thi</b> (không chọn = tất cả)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
     <div class="grid">${chk('shuffleQ', x.shuffleQ, 'Đảo thứ tự câu')}${chk('shuffleA', x.shuffleA, 'Đảo phương án và ý a, b, c, d')}${chk('monitor', x.monitor, 'Giám sát màn hình')}${chk('open', x.open, 'Mở đề ngay')}${chk('allowPhone', x.allowPhone !== false, 'Cho phép thi trên điện thoại (chỉ ghi số lần rời màn hình)')}</div></div>
     <div class="card"><h3>Nội dung đề</h3><p class="muted">Tải file Word (.docx) hoặc dán văn bản. Đáp án đúng: gạch chân chữ cái A/B/C/D trong Word, hoặc thêm dấu * phía trước, hoặc dòng "Đáp án: B". Công thức gõ dạng $...$ (LaTeX); công thức Equation của Word cần đổi sang LaTeX hoặc chụp thành ảnh.</p>
@@ -131,19 +135,26 @@ function edit(e) {
   const preview = () => {
     const p = parseExam($('#text').value);
     const n = t => p.questions.filter(q => q.type === t).length;
-    $('#preview').innerHTML = `<p><b>${p.questions.length} câu</b> (Phần I: ${n('mc')}, Phần II: ${n('tf')}, Phần III: ${n('sa')})</p>${p.errors.map(m => `<div class="err">${esc(m)}</div>`).join('')}` +
+    const draw = ['mc', 'tf', 'sa'].map(t => { const w = $('#n' + t).value; return w === '' ? n(t) : Math.min(Math.floor(Number(w)), n(t)); });
+    const short = ['mc', 'tf', 'sa'].map((t, i) => Number($('#n' + t).value) > n(t) ? `Phần ${'I'.repeat(i + 1)} chỉ có ${n(t)} câu hợp lệ nên sẽ lấy ${n(t)} câu.` : '').filter(Boolean);
+    $('#preview').innerHTML = `<p><b>Ngân hàng: ${p.questions.length} câu hợp lệ</b> (Phần I: ${n('mc')}, Phần II: ${n('tf')}, Phần III: ${n('sa')})<br>
+      <b>Mỗi học sinh làm: ${draw[0] + draw[1] + draw[2]} câu</b> (Phần I: ${draw[0]}, Phần II: ${draw[1]}, Phần III: ${draw[2]})</p>${short.map(m => `<p class="muted">${m}</p>`).join('')}
+      ${p.errors.length ? `<details class="err"><summary>Bỏ qua ${p.errors.length} câu lỗi (bấm để xem)</summary>${p.errors.map(m => `<div>${esc(m)}</div>`).join('')}</details>` : ''}` +
       p.questions.map((q, i) => `<div class="card"><p class="q"><b>Câu ${i + 1}.</b> ${rich(q.q, images)}</p>${q.type === 'mc' ? q.opts.map((o, k) => `<div class="opt ${k === q.ans ? 'ok' : ''}">${'ABCD'[k]}. ${rich(o, images)}</div>`).join('')
         : q.type === 'tf' ? q.items.map((o, k) => `<div class="opt ${o.v ? 'ok' : 'bad'}">${'abcd'[k]}) ${rich(o.t, images)} — <i>${o.v ? 'Đúng' : 'Sai'}</i></div>`).join('') : `<div class="opt ok">Đáp án: ${esc(q.ans)}</div>`}</div>`).join('');
     mathify($('#preview'));
     return p;
   };
   $('#prev').onclick = preview;
+  for (const t of ['mc', 'tf', 'sa']) $('#n' + t).onchange = () => $('#text').value && preview();
   $('#save').onclick = guard(async () => {
     const p = preview();
-    if (p.errors.length) return alert(p.errors.join('\n'));
+    if (!p.questions.length) return alert('Chưa có câu hỏi hợp lệ.');
+    if (p.errors.length && !confirm(`Có ${p.errors.length} câu lỗi sẽ KHÔNG được lưu vào đề:\n\n${p.errors.slice(0, 8).join('\n')}${p.errors.length > 8 ? '\n…' : ''}\n\nVẫn lưu ${p.questions.length} câu hợp lệ?`)) return;
     const used = JSON.stringify(p.questions), time = id => $(id).value ? new Date($(id).value).getTime() : 0;
     const exam = { id: x.id, title: $('#title').value, subject: $('#subject').value, mode: $('#mode').value, duration: $('#duration').value,
       showAnswers: $('#showAnswers').value, opensAt: time('#opensAt'), closesAt: time('#closesAt'),
+      pick: { mc: $('#nmc').value, tf: $('#ntf').value, sa: $('#nsa').value }, maxViolations: $('#maxVio').value,
       points: { mc: $('#pmc').value, tf: $('#ptf').value, sa: $('#psa').value }, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value),
       shuffleQ: $('#shuffleQ').checked, shuffleA: $('#shuffleA').checked, monitor: $('#monitor').checked, allowPhone: $('#allowPhone').checked, open: $('#open').checked,
       questions: p.questions, images: Object.fromEntries(Object.entries(images).filter(([k]) => used.includes(`[[img:${k}]]`))) };
@@ -206,7 +217,7 @@ async function results(id) {
       const roster = Object.entries(data.classes).filter(([c]) => !exam.classes.length || exam.classes.includes(c)).flatMap(([c, l]) => l.map(s => ({ ...s, cls: c })));
       const missing = roster.filter(s => !rows.some(r => r.cls === s.cls && r.code === s.code));
       $('#sum').textContent = `Đã nộp ${rows.filter(r => r.submittedAt).length} · Đang làm ${rows.filter(r => !r.submittedAt).length} · Chưa vào ${missing.length}` + (missing.length && missing.length <= 30 ? ': ' + missing.map(s => `${s.name} (${s.cls})`).join(', ') : '');
-      $('#tbl').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ tên</th><th>Đã làm</th><th>Điểm</th><th>Rời màn hình</th><th>Máy</th><th></th></tr>${rows.map(r => `<tr><td>${esc(r.cls)}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${r.answered}/${r.total}</td><td>${r.score ?? 'đang làm'}${r.edited ? ' <i title="Giáo viên đã chỉnh sửa">✏️</i>' : ''}</td><td class="${r.violations ? 'err' : ''}">${r.violations}</td><td>${r.phone ? '📱 ' : '💻 '}${esc(r.device)}</td>
+      $('#tbl').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ tên</th><th>Đã làm</th><th>Điểm</th><th>Rời màn hình</th><th>Máy</th><th></th></tr>${rows.map(r => `<tr><td>${esc(r.cls)}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${r.answered}/${r.total}</td><td>${r.score ?? 'đang làm'}${r.edited ? ' <i title="Giáo viên đã chỉnh sửa">✏️</i>' : ''}</td><td class="${r.violations ? 'err' : ''}">${r.violations}${r.reason === 'violation' ? ' ⛔ đã thu' : ''}</td><td>${r.phone ? '📱 ' : '💻 '}${esc(r.device)}</td>
         <td>${r.submittedAt ? `<button data-v="${r.id}">Xem / Sửa</button><button data-p="${r.id}">PDF</button>` : `<button data-f="${r.id}">Thu bài</button>`}<button class="alt" data-r="${r.id}">Cho thi lại</button></td></tr>`).join('')}</table>`;
       $('#tbl').querySelectorAll('[data-v]').forEach(b => b.onclick = guard(() => paper(id, b.dataset.v)));
       $('#tbl').querySelectorAll('[data-p]').forEach(b => b.onclick = guard(() => printPapers(id, [b.dataset.p])));
