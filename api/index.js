@@ -119,13 +119,9 @@ const student = {
       const old = Object.values(await allH('att:' + exam.id)).find(a => a.sKey === sKey && a.device === device && !res[a.id]);
       if (old && (!old.deadline || Date.now() < old.deadline)) return session(exam, old);
       if (old) await finish(exam, old);
-      const limit = exam.attemptsPerDevice;
-      const d = await redis('HINCRBY', 'dev:' + exam.id, device, 1);
-      if (d > limit) { await redis('HINCRBY', 'dev:' + exam.id, device, -1); throw new Fail('Máy này đã hết lượt thi đề này.'); }
       const s = await redis('HINCRBY', 'stu:' + exam.id, sKey, 1);
       if (s > 1) {
         await redis('HINCRBY', 'stu:' + exam.id, sKey, -1);
-        await redis('HINCRBY', 'dev:' + exam.id, device, -1);
         throw new Fail('Em đã vào thi đề này rồi. Nếu gặp sự cố, hãy nhờ giáo viên bấm "Cho thi lại".');
       }
     }
@@ -188,7 +184,7 @@ function session(exam, att) {
     images: exam.images, questions: publicQuestions(exam, att.layout) }));
 }
 
-const clearExam = id => redis('DEL', 'att:' + id, 'res:' + id, 'ans:' + id, 'vio:' + id, 'dev:' + id, 'stu:' + id);
+const clearExam = id => redis('DEL', 'att:' + id, 'res:' + id, 'ans:' + id, 'vio:' + id, 'stu:' + id);
 
 const admin = {
   async lessons() { return { lessons: Object.values(await allH('lessons')).sort((a, b) => b.createdAt - a.createdAt) }; },
@@ -239,7 +235,6 @@ const admin = {
       title: String(e.title).trim(), subject: String(e.subject || ''), mode: e.mode === 'practice' ? 'practice' : 'exam',
       duration: num(e.duration, 45), classes: (e.classes || []).map(String), open: !!e.open,
       shuffleQ: !!e.shuffleQ, shuffleA: !!e.shuffleA, monitor: e.mode !== 'practice' && !!e.monitor, allowPhone: e.allowPhone !== false,
-      attemptsPerDevice: Math.max(1, num(e.attemptsPerDevice, 1)),
       showAnswers: ['now', 'never', 'all'].includes(e.showAnswers) ? e.showAnswers : 'never',
       opensAt: num(e.opensAt, 0), closesAt: num(e.closesAt, 0),
       points: { mc: num(e.points?.mc, .25), tf: num(e.points?.tf, 1), sa: num(e.points?.sa, .25) },
@@ -308,7 +303,6 @@ const admin = {
     const att = await getH('att:' + id, attemptId); need(att, 'Không có bài.');
     for (const p of ['att:', 'res:', 'ans:', 'vio:']) await redis('HDEL', p + id, attemptId);
     await redis('HDEL', 'stu:' + id, att.sKey);
-    if (Number(await redis('HGET', 'dev:' + id, att.device)) > 0) await redis('HINCRBY', 'dev:' + id, att.device, -1);
     return {};
   }
 };

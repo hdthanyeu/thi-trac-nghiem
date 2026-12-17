@@ -101,7 +101,7 @@ async function readDocx(file, images) {
 
 function edit(e) {
   clearInterval(poll);
-  const x = e || { mode: 'exam', duration: 45, classes: [], shuffleQ: true, shuffleA: true, monitor: true, allowPhone: true, attemptsPerDevice: 1, showAnswers: 'all', points: { mc: .25, tf: 1, sa: .25 }, images: {} };
+  const x = e || { mode: 'exam', duration: 45, classes: [], shuffleQ: true, shuffleA: true, monitor: true, allowPhone: true, showAnswers: 'all', points: { mc: .25, tf: 1, sa: .25 }, images: {} };
   let images = { ...x.images };
   const local = t => t ? new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
   const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
@@ -111,7 +111,6 @@ function edit(e) {
     <label>Loại<select id="mode">${opt('exam', x.mode, 'Kiểm tra')}${opt('practice', x.mode, 'Ôn tập (làm nhiều lần, xem đáp án)')}</select></label>
     <label>Thời gian (phút, 0 = không giới hạn)<input type="number" min="0" id="duration" value="${x.duration}"></label>
     <label>Xem đáp án<select id="showAnswers">${opt('now', x.showAnswers, 'Cho xem ngay khi nộp')}${opt('never', x.showAnswers, 'Không cho xem')}${opt('all', x.showAnswers, 'Cho xem khi tất cả thi xong')}</select></label>
-    <label>Số lượt thi mỗi máy<input type="number" min="1" id="attempts" value="${x.attemptsPerDevice}"></label>
     <label>Mở lúc (bỏ trống nếu không hẹn)<input type="datetime-local" id="opensAt" value="${local(x.opensAt)}"></label>
     <label>Đóng lúc<input type="datetime-local" id="closesAt" value="${local(x.closesAt)}"></label>
     <label>Điểm mỗi câu Phần I<input type="number" step="0.05" id="pmc" value="${x.points.mc}"></label>
@@ -144,7 +143,7 @@ function edit(e) {
     if (p.errors.length) return alert(p.errors.join('\n'));
     const used = JSON.stringify(p.questions), time = id => $(id).value ? new Date($(id).value).getTime() : 0;
     const exam = { id: x.id, title: $('#title').value, subject: $('#subject').value, mode: $('#mode').value, duration: $('#duration').value,
-      showAnswers: $('#showAnswers').value, attemptsPerDevice: $('#attempts').value, opensAt: time('#opensAt'), closesAt: time('#closesAt'),
+      showAnswers: $('#showAnswers').value, opensAt: time('#opensAt'), closesAt: time('#closesAt'),
       points: { mc: $('#pmc').value, tf: $('#ptf').value, sa: $('#psa').value }, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value),
       shuffleQ: $('#shuffleQ').checked, shuffleA: $('#shuffleA').checked, monitor: $('#monitor').checked, allowPhone: $('#allowPhone').checked, open: $('#open').checked,
       questions: p.questions, images: Object.fromEntries(Object.entries(images).filter(([k]) => used.includes(`[[img:${k}]]`))) };

@@ -27,13 +27,13 @@ const { id } = await call('saveExam', { token, exam: { title: 'T', questions: p.
 const solve = s => s.questions.map(q => q.type === 'mc' ? q.opts.indexOf('hai') : q.type === 'tf' ? q.items.map(t => t === 'x' || t === 'z') : '2.5');
 const a = await call('start', { examId: id, name: 'nguyễn văn an', cls: '12a1', device: 'device-0001' });
 assert.ok(!JSON.stringify(a.questions).includes('"ans"'));
-assert.equal((await call('start', { examId: id, name: 'Trần Thị Bình', cls: '12A1', device: 'device-0001' })).code, 400, 'mỗi máy một lần');
 assert.equal((await call('start', { examId: id, name: 'Nguyễn Văn An', cls: '12A1', device: 'device-0002' })).code, 400, 'mỗi học sinh một lần');
 assert.equal((await call('start', { examId: id, name: 'Người Lạ', cls: '12A1', device: 'device-0003' })).code, 400);
 const r1 = await call('submit', { examId: id, attemptId: a.attemptId, key: a.key, answers: solve(a) });
 assert.equal(r1.result.score, 10);
 assert.equal(r1.result.review, null, 'chưa đủ người thì chưa xem đáp án');
-const b = await call('start', { examId: id, name: 'Trần Thị Bình', cls: '12A1', device: 'device-0002' });
+const b = await call('start', { examId: id, name: 'Trần Thị Bình', cls: '12A1', device: 'device-0001' }); // chung máy vẫn thi được
+assert.equal(b.code, 200);
 assert.equal((await call('submit', { examId: id, attemptId: b.attemptId, key: b.key, answers: [] })).result.score, 0);
 assert.ok((await call('resume', { examId: id, attemptId: a.attemptId, key: a.key })).result.review);
 assert.equal((await call('results', { token, id })).rows.length, 2);
