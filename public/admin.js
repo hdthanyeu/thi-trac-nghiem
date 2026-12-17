@@ -100,7 +100,7 @@ async function readDocx(file, images) {
 
 function edit(e) {
   clearInterval(poll);
-  const x = e || { mode: 'exam', duration: 45, classes: [], shuffleQ: true, shuffleA: true, monitor: true, attemptsPerDevice: 1, showAnswers: 'all', points: { mc: .25, tf: 1, sa: .25 }, images: {} };
+  const x = e || { mode: 'exam', duration: 45, classes: [], shuffleQ: true, shuffleA: true, monitor: true, allowPhone: true, attemptsPerDevice: 1, showAnswers: 'all', points: { mc: .25, tf: 1, sa: .25 }, images: {} };
   let images = { ...x.images };
   const local = t => t ? new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
   const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
@@ -117,7 +117,7 @@ function edit(e) {
     <label>Điểm mỗi câu Phần II<input type="number" step="0.05" id="ptf" value="${x.points.tf}"></label>
     <label>Điểm mỗi câu Phần III (Toán: 0.5)<input type="number" step="0.05" id="psa" value="${x.points.sa}"></label></div>
     <p><b>Lớp được thi</b> (không chọn = tất cả)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
-    <div class="grid">${chk('shuffleQ', x.shuffleQ, 'Đảo thứ tự câu')}${chk('shuffleA', x.shuffleA, 'Đảo phương án và ý a, b, c, d')}${chk('monitor', x.monitor, 'Giám sát màn hình (cần máy tính)')}${chk('open', x.open, 'Mở đề ngay')}</div></div>
+    <div class="grid">${chk('shuffleQ', x.shuffleQ, 'Đảo thứ tự câu')}${chk('shuffleA', x.shuffleA, 'Đảo phương án và ý a, b, c, d')}${chk('monitor', x.monitor, 'Giám sát màn hình')}${chk('open', x.open, 'Mở đề ngay')}${chk('allowPhone', x.allowPhone !== false, 'Cho phép thi trên điện thoại (chỉ ghi số lần rời màn hình)')}</div></div>
     <div class="card"><h3>Nội dung đề</h3><p class="muted">Tải file Word (.docx) hoặc dán văn bản. Đáp án đúng: gạch chân chữ cái A/B/C/D trong Word, hoặc thêm dấu * phía trước, hoặc dòng "Đáp án: B". Công thức gõ dạng $...$ (LaTeX); công thức Equation của Word cần đổi sang LaTeX hoặc chụp thành ảnh.</p>
     <input type="file" id="file" accept=".docx,.txt"><textarea id="text" placeholder="${esc(SAMPLE)}">${e ? esc(toText(e)) : ''}</textarea>
     <button class="alt" id="prev">Xem trước</button><button id="save">Lưu đề</button><button class="alt" id="sample">Chèn đề mẫu</button><div id="preview"></div></div>`;
@@ -145,7 +145,7 @@ function edit(e) {
     const exam = { id: x.id, title: $('#title').value, subject: $('#subject').value, mode: $('#mode').value, duration: $('#duration').value,
       showAnswers: $('#showAnswers').value, attemptsPerDevice: $('#attempts').value, opensAt: time('#opensAt'), closesAt: time('#closesAt'),
       points: { mc: $('#pmc').value, tf: $('#ptf').value, sa: $('#psa').value }, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value),
-      shuffleQ: $('#shuffleQ').checked, shuffleA: $('#shuffleA').checked, monitor: $('#monitor').checked, open: $('#open').checked,
+      shuffleQ: $('#shuffleQ').checked, shuffleA: $('#shuffleA').checked, monitor: $('#monitor').checked, allowPhone: $('#allowPhone').checked, open: $('#open').checked,
       questions: p.questions, images: Object.fromEntries(Object.entries(images).filter(([k]) => used.includes(`[[img:${k}]]`))) };
     if (JSON.stringify(exam).length > 900000) return alert('Đề quá nặng (nhiều ảnh). Hãy giảm số ảnh hoặc tách đề.');
     await call('saveExam', { exam }); await home();
@@ -206,7 +206,7 @@ async function results(id) {
       const roster = Object.entries(data.classes).filter(([c]) => !exam.classes.length || exam.classes.includes(c)).flatMap(([c, l]) => l.map(s => ({ ...s, cls: c })));
       const missing = roster.filter(s => !rows.some(r => r.cls === s.cls && r.code === s.code));
       $('#sum').textContent = `Đã nộp ${rows.filter(r => r.submittedAt).length} · Đang làm ${rows.filter(r => !r.submittedAt).length} · Chưa vào ${missing.length}` + (missing.length && missing.length <= 30 ? ': ' + missing.map(s => `${s.name} (${s.cls})`).join(', ') : '');
-      $('#tbl').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ tên</th><th>Đã làm</th><th>Điểm</th><th>Rời màn hình</th><th>Máy</th><th></th></tr>${rows.map(r => `<tr><td>${esc(r.cls)}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${r.answered}/${r.total}</td><td>${r.score ?? 'đang làm'}</td><td class="${r.violations ? 'err' : ''}">${r.violations}</td><td>${esc(r.device)}</td>
+      $('#tbl').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ tên</th><th>Đã làm</th><th>Điểm</th><th>Rời màn hình</th><th>Máy</th><th></th></tr>${rows.map(r => `<tr><td>${esc(r.cls)}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${r.answered}/${r.total}</td><td>${r.score ?? 'đang làm'}</td><td class="${r.violations ? 'err' : ''}">${r.violations}</td><td>${r.phone ? '📱 ' : '💻 '}${esc(r.device)}</td>
         <td>${r.submittedAt ? '' : `<button data-f="${r.id}">Thu bài</button>`}<button class="alt" data-r="${r.id}">Cho thi lại</button></td></tr>`).join('')}</table>`;
       $('#tbl').querySelectorAll('[data-f]').forEach(b => b.onclick = guard(async () => { await call('forceSubmit', { id, attemptId: b.dataset.f }); await refresh(); }));
       $('#tbl').querySelectorAll('[data-r]').forEach(b => b.onclick = guard(async () => { if (confirm('Xoá bài này và cho thi lại?')) { await call('allowRetake', { id, attemptId: b.dataset.r }); await refresh(); } }));
@@ -216,7 +216,7 @@ async function results(id) {
       $('#pgInfo').textContent = `Trang ${page + 1}/${pages} — ${all.length} em đang thi`;
       if (exam.monitor && !document.querySelector('.shots img.big')) {
         const { images } = await call('snapshots', { ids: doing.map(r => r.id) });
-        $('#shots').innerHTML = doing.map(r => `<figure>${/^data:image\/jpeg;base64,[\w+/=]+$/.test(images[r.id] || '') ? `<img src="${images[r.id]}">` : '<div class="opt">Chưa có hình</div>'}<figcaption>${esc(r.name)} — ${esc(r.cls)}</figcaption></figure>`).join('');
+        $('#shots').innerHTML = doing.map(r => `<figure>${/^data:image\/jpeg;base64,[\w+/=]+$/.test(images[r.id] || '') ? `<img src="${images[r.id]}">` : `<div class="opt">${r.phone ? '📱 Thi bằng điện thoại' : 'Chưa có hình'}<br>Rời màn hình: ${Number(r.violations)} lần</div>`}<figcaption>${esc(r.name)} — ${esc(r.cls)}</figcaption></figure>`).join('');
         $('#shots').querySelectorAll('img').forEach(i => i.onclick = () => i.classList.toggle('big'));
       }
     } finally { busy = false; }

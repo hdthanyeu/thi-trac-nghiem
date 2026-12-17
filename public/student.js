@@ -8,7 +8,7 @@ async function home() {
   const h = await api('home');
   const list = m => h.exams.filter(e => e.mode === m).map(e => `
     <div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}</div>
-    <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}">${m === 'exam' ? 'Vào thi' : 'Luyện tập'}</button></div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>';
+    <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}" data-phone="${e.allowPhone ? 1 : ''}">${m === 'exam' ? 'Vào thi' : 'Luyện tập'}</button></div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>';
   document.body.classList.add('home');
   app.innerHTML = `<div class="hero"><a class="teacher" href="/admin.html">Giáo viên</a>
       <img src="/logo.svg" alt="Logo"><h1>Thi trắc nghiệm online</h1>
@@ -38,6 +38,9 @@ async function openLesson(id) {
   } catch (e) { alert(e.message); }
 }
 
+// Điện thoại, máy tính bảng không chia sẻ được màn hình (iPad đời mới tự nhận là máy Mac)
+const isPhone = /Android|iPhone|iPod|iPad|Mobile/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
 async function askScreen() {
   if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('Đề này yêu cầu giám sát màn hình. Em hãy thi trên máy tính (Chrome hoặc Edge).');
   const s = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor' }, audio: false });
@@ -50,8 +53,9 @@ async function start(btn) {
   const err = $('#err'); err.textContent = ''; btn.disabled = true;
   try {
     if (!$('#name').value.trim() || !$('#cls').value.trim()) throw new Error('Em hãy nhập họ tên và lớp.');
-    if (btn.dataset.mon) { stream = await askScreen(); document.documentElement.requestFullscreen?.().catch(() => {}); }
-    open_(await api('start', { examId: btn.dataset.id, name: $('#name').value, cls: $('#cls').value, code: $('#code').value, device }));
+    if (btn.dataset.mon && isPhone && !btn.dataset.phone) throw new Error('Đề này chỉ cho thi trên máy tính.');
+    if (btn.dataset.mon && !isPhone) { stream = await askScreen(); document.documentElement.requestFullscreen?.().catch(() => {}); }
+    open_(await api('start', { examId: btn.dataset.id, name: $('#name').value, cls: $('#cls').value, code: $('#code').value, device, phone: isPhone }));
   } catch (e) {
     stopStream();
     if (e.message === 'NEED_CODE') { $('#codeBox').classList.remove('hide'); err.textContent = 'Em nhập thêm mã học sinh rồi bấm lại.'; }
@@ -71,7 +75,7 @@ function open_(data) {
   store.set('current', ids());
   $('#title').textContent = `${S.title} — ${S.name} (${S.cls})`;
   $('#adminLink').classList.add('hide');
-  if (S.monitor && !stream) return resumeGate();
+  if (S.monitor && !stream && !(isPhone && S.allowPhone)) return resumeGate();
   let lastType = '';
   app.innerHTML = `<div class="card nav">${S.questions.map((_, i) => `<button data-go="${i}">${i + 1}</button>`).join('')}</div>` +
     S.questions.map((q, j) => {
@@ -82,7 +86,7 @@ function open_(data) {
             <label><input type="radio" name="q${j}_${i}" value="1" ${a?.[i] === true ? 'checked' : ''}>Đúng</label><label><input type="radio" name="q${j}_${i}" value="0" ${a?.[i] === false ? 'checked' : ''}>Sai</label></span></div>`).join('')
         : `<input name="q${j}" maxlength="30" placeholder="Nhập đáp án" value="${esc(a ?? '')}">`;
       return head + `<section class="card" id="c${j}"><p class="q"><b>Câu ${j + 1}.</b> ${rich(q.q, S.images)}</p>${body}</section>`;
-    }).join('') + '<div class="card"><button id="submit">Nộp bài</button> <span class="muted" id="status">Bài làm được lưu tự động.</span></div>';
+    }).join('') + `<div class="card"><button id="submit">Nộp bài</button> <span class="muted" id="status">Bài làm được lưu tự động.${S.monitor && isPhone ? ' Không chuyển sang ứng dụng khác hay tắt màn hình: mỗi lần rời đi đều bị ghi lại.' : ''}</span></div>`;
   mathify(app); mark();
   app.oninput = e => {
     const m = /^q(\d+)(?:_(\d+))?$/.exec(e.target.name || ''); if (!m) return;

@@ -79,7 +79,7 @@ const student = {
     return { lessons, classes: Object.keys(classes).sort((a, b) => a.localeCompare(b, 'vi', { numeric: true })),
       exams: Object.values(exams).filter(examOpen).sort((a, b) => b.createdAt - a.createdAt).map(e => ({
         id: e.id, title: e.title, subject: e.subject, mode: e.mode, duration: e.duration,
-        classes: e.classes, monitor: e.monitor, count: e.questions.length })) };
+        classes: e.classes, monitor: e.monitor, allowPhone: e.allowPhone !== false, count: e.questions.length })) };
   },
 
   async lesson({ id }) {
@@ -88,7 +88,7 @@ const student = {
     return { lesson: { ...meta, ...JSON.parse(await redis('GET', 'lesson:' + meta.id) || '{}') } };
   },
 
-  async start({ examId, name, cls, code, device }, ctx) {
+  async start({ examId, name, cls, code, device, phone }, ctx) {
     const exam = await cached('exam:' + examId, () => getH('exams', String(examId)));
     need(exam && examOpen(exam), 'Đề thi đang đóng.');
     name = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 60);
@@ -96,6 +96,8 @@ const student = {
     need(name && cls, 'Em hãy nhập họ tên và lớp.');
     need(!exam.classes.length || exam.classes.map(norm).includes(norm(cls)), 'Đề này không dành cho lớp ' + cls + '.');
     const practice = exam.mode === 'practice';
+    const onPhone = !!phone || ctx.phone;
+    need(!onPhone || !exam.monitor || exam.allowPhone !== false, 'Đề này chỉ cho thi trên máy tính.');
     const classes = await allH('classes');
     const className = Object.keys(classes).find(c => norm(c) === norm(cls));
     let who = norm(name);
@@ -127,7 +129,7 @@ const student = {
         throw new Fail('Em đã vào thi đề này rồi. Nếu gặp sự cố, hãy nhờ giáo viên bấm "Cho thi lại".');
       }
     }
-    const att = { id, key, name, cls, code: className ? who : '', sKey, device, layout: makeLayout(exam), startedAt: Date.now(),
+    const att = { id, key, name, cls, code: className ? who : '', sKey, device, phone: onPhone, layout: makeLayout(exam), startedAt: Date.now(),
       deadline: exam.duration ? Date.now() + exam.duration * 60000 : 0 };
     await setH('att:' + exam.id, id, att);
     return session(exam, att);
@@ -181,7 +183,7 @@ const student = {
 
 function session(exam, att) {
   return getH('ans:' + exam.id, att.id).then(answers => ({
-    attemptId: att.id, key: att.key, examId: exam.id, title: exam.title, mode: exam.mode, monitor: exam.monitor,
+    attemptId: att.id, key: att.key, examId: exam.id, title: exam.title, mode: exam.mode, monitor: exam.monitor, allowPhone: exam.allowPhone !== false,
     name: att.name, cls: att.cls, deadline: att.deadline, serverNow: Date.now(), answers: answers || [],
     images: exam.images, questions: publicQuestions(exam, att.layout) }));
 }
@@ -236,7 +238,7 @@ const admin = {
     const out = { id: old?.id || randomUUID().slice(0, 8), createdAt: old?.createdAt || Date.now(),
       title: String(e.title).trim(), subject: String(e.subject || ''), mode: e.mode === 'practice' ? 'practice' : 'exam',
       duration: num(e.duration, 45), classes: (e.classes || []).map(String), open: !!e.open,
-      shuffleQ: !!e.shuffleQ, shuffleA: !!e.shuffleA, monitor: e.mode !== 'practice' && !!e.monitor,
+      shuffleQ: !!e.shuffleQ, shuffleA: !!e.shuffleA, monitor: e.mode !== 'practice' && !!e.monitor, allowPhone: e.allowPhone !== false,
       attemptsPerDevice: Math.max(1, num(e.attemptsPerDevice, 1)),
       showAnswers: ['now', 'never', 'all'].includes(e.showAnswers) ? e.showAnswers : 'never',
       opensAt: num(e.opensAt, 0), closesAt: num(e.closesAt, 0),
@@ -258,7 +260,7 @@ const admin = {
   async results({ id }) {
     const [att, res, ans, vio] = [await allH('att:' + id), await allH('res:' + id), await allH('ans:' + id), await allH('vio:' + id)];
     const exam = await getH('exams', id);
-    return { rows: Object.values(att).map(a => ({ id: a.id, name: a.name, cls: a.cls, code: a.code, device: a.device.slice(0, 8),
+    return { rows: Object.values(att).map(a => ({ phone: !!a.phone, id: a.id, name: a.name, cls: a.cls, code: a.code, device: a.device.slice(0, 8),
       startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, violations: vio[a.id] || 0,
       answered: (ans[a.id] || []).filter(x => x !== null && x !== '').length, total: exam.questions.length })) };
   },
@@ -291,7 +293,7 @@ export default async function handler(req, res) {
     let device = /(?:^|;\s*)dv=([\w-]{8,64})/.exec(req.headers.cookie || '')?.[1];
     if (!device && /^[\w-]{8,64}$/.test(body.device || '')) device = body.device;
     if (device) res.setHeader('Set-Cookie', `dv=${device}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax`);
-    const ctx = { device, ip: String(req.headers['x-forwarded-for'] || 'x').split(',')[0] };
+    const ctx = { device, phone: /Android|iPhone|iPod|iPad|Mobile/i.test(req.headers['user-agent'] || ''), ip: String(req.headers['x-forwarded-for'] || 'x').split(',')[0] };
     let fn;
     if (Object.hasOwn(student, action)) fn = student[action];
     else { need(Object.hasOwn(admin, action), 'Yêu cầu không hợp lệ.'); checkAdmin(body.token); fn = admin[action]; }
