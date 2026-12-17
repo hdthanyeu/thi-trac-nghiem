@@ -230,7 +230,7 @@ async function results(id) {
     await printPapers(id, done);
   });
   $('#pgPrev').onclick = turn(-1); $('#pgNext').onclick = turn(1);
-  $('#exp').onclick = () => sheet(rows.map(r => ({ 'Lớp': r.cls, 'Mã HS': r.code, 'Họ và tên': r.name, 'Điểm': r.score ?? '', 'Rời màn hình': r.violations, 'Nộp lúc': r.submittedAt ? new Date(r.submittedAt).toLocaleString('vi') : '' })), 'ket-qua.xlsx');
+  $('#exp').onclick = guard(async () => exportResults(rows));
   $('#clr').onclick = guard(async () => { if (confirm('Xoá toàn bộ bài làm của đề này?')) { await call('clearResults', { id }); await refresh(); } });
   await refresh();
   poll = setInterval(() => refresh().catch(() => {}), 30000);
@@ -287,6 +287,44 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
 }
 
 const when = t => new Date(t).toLocaleString('vi');
+
+// Một tệp Excel nhiều sheet. Sheet đầu (danh sách kết quả) giữ nguyên như cũ.
+function exportResults(rows) {
+  const wb = XLSX.utils.book_new();
+  const add = (name, data, widths, percentCols = []) => {
+    const ws = XLSX.utils.aoa_to_sheet(data);
+    ws['!cols'] = widths.map(wch => ({ wch }));
+    data.forEach((r, i) => percentCols.forEach(c => {
+      const cell = typeof r[c] === 'number' && ws[XLSX.utils.encode_cell({ r: i, c })];
+      if (cell) cell.z = '0.0%';
+    }));
+    XLSX.utils.book_append_sheet(wb, ws, name);
+  };
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.map(r => ({ 'Lớp': r.cls, 'Mã HS': r.code, 'Họ và tên': r.name, 'Điểm': r.score ?? '', 'Rời màn hình': r.violations, 'Nộp lúc': r.submittedAt ? new Date(r.submittedAt).toLocaleString('vi') : '' }))), 'Sheet1');
+
+  const done = rows.filter(r => typeof r.score === 'number');
+  const classes = [...new Set(done.map(r => r.cls))].sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
+  const groups = [['Toàn bộ', done], ...classes.map(c => [c, done.filter(r => r.cls === c)])];
+  const bands = [['Giỏi (8 – 10)', s => s >= 8], ['Khá (6,5 – dưới 8)', s => s >= 6.5 && s < 8], ['Trung bình (5 – dưới 6,5)', s => s >= 5 && s < 6.5],
+    ['Yếu (3,5 – dưới 5)', s => s >= 3.5 && s < 5], ['Kém (dưới 3,5)', s => s < 3.5], ['Từ 5 điểm trở lên', s => s >= 5]];
+  const stats = [];
+  for (const [name, list] of groups) {
+    const scores = list.map(r => r.score), n = scores.length;
+    stats.push([name === 'Toàn bộ' ? 'TOÀN BỘ' : 'LỚP ' + name], ['Số bài đã nộp', n]);
+    if (n) stats.push(['Điểm trung bình', +(scores.reduce((a, b) => a + b, 0) / n).toFixed(2)], ['Cao nhất', Math.max(...scores)], ['Thấp nhất', Math.min(...scores)]);
+    stats.push(['Mức điểm', 'Số học sinh', 'Tỉ lệ'], ...bands.map(([label, test]) => { const k = scores.filter(test).length; return [label, k, n ? k / n : 0]; }), []);
+  }
+  add('Thống kê', stats, [28, 14, 10], [2]);
+
+  // Các mức điểm từ cao xuống thấp; trong cùng mức xếp theo lớp rồi tên
+  const levels = [...new Set(done.map(r => r.score))].sort((a, b) => b - a);
+  const same = levels.map(s => done.filter(r => r.score === s).sort((a, b) => a.cls.localeCompare(b.cls, 'vi', { numeric: true })
+    || a.name.split(' ').pop().localeCompare(b.name.split(' ').pop(), 'vi') || a.name.localeCompare(b.name, 'vi')));
+  add('Tỉ lệ từng mức điểm', [['Điểm', 'Số học sinh', 'Tỉ lệ'], ...levels.map((s, i) => [s, same[i].length, same[i].length / done.length]), ['Tổng', done.length, done.length ? 1 : 0]], [10, 14, 10], [2]);
+  add('Danh sách theo điểm', [['Điểm', 'Số HS cùng điểm', 'STT', 'Lớp', 'Mã HS', 'Họ và tên'],
+    ...same.flatMap(list => list.map((r, i) => [r.score, list.length, i + 1, r.cls, r.code, r.name]))], [8, 17, 6, 10, 12, 30]);
+  XLSX.writeFile(wb, 'ket-qua.xlsx');
+}
 
 function paperHtml(d, p) {
   const answers = p.review.map(q => {
