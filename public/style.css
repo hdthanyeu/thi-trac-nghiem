@@ -200,3 +200,20 @@ body.home .hero img{width:84px;height:84px;flex:none}
 body.home .hero h1{flex:1;margin:0;text-align:center;font-size:clamp(26px,5.5vw,54px)}
 body.home .hero h1:after{content:"";display:block}
 @media(max-width:560px){body.home .hero img{width:56px;height:56px}body.home .hero{gap:10px}body.home .hero h1{font-size:clamp(20px,6vw,30px)}}
+
+/* Chân trang */
+.foot{position:relative;display:grid;grid-template-columns:1.2fr 1fr auto;align-items:center;gap:20px 32px;margin:26px 0 8px;padding:22px 28px;border-radius:20px;color:#e2e8f0;
+  background:linear-gradient(135deg,#1e3a8a99,#4c1d9566);border:1px solid #ffffff26;backdrop-filter:blur(10px);box-shadow:0 18px 40px #0006;overflow:hidden}
+.foot:before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,#38bdf8,#a78bfa,#fbbf24)}
+.fbrand{display:flex;align-items:center;gap:14px}.fbrand img{width:52px;height:52px;flex:none}
+.fbrand b{display:block;color:#fff;font-size:17px}.fbrand small{display:block;margin-top:3px;color:#fde68a;font-style:italic}
+.fcontact{padding-left:28px;border-left:1px solid #ffffff2e}
+.flabel{display:block;margin-bottom:8px;font-size:12px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#93c5fd}
+.fperson{display:flex;align-items:center;gap:12px}
+.avatar{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;background:linear-gradient(135deg,#fbbf24,#f97316);color:#1e1b4b;font-weight:900;font-size:22px;box-shadow:0 0 0 3px #ffffff33}
+.fperson b{display:block;color:#fff;font-size:18px}
+.phone{color:#fde68a;font-size:19px;font-weight:800;letter-spacing:.04em;text-decoration:none}.phone:hover{color:#fff}
+.fcall{padding:13px 24px;border-radius:99px;background:linear-gradient(90deg,#10b981,#06b6d4);color:#fff;font-weight:800;text-decoration:none;white-space:nowrap;box-shadow:0 8px 20px #06b6d455;transition:transform .2s,box-shadow .2s}
+.fcall:hover{transform:translateY(-2px);box-shadow:0 12px 26px #06b6d477}
+.fcopy{grid-column:1/-1;padding-top:14px;border-top:1px solid #ffffff1f;text-align:center;font-size:13px;color:#94a3b8}
+@media(max-width:760px){.foot{grid-template-columns:1fr;padding:20px}.fcontact{padding:14px 0 0;border-left:0;border-top:1px solid #ffffff2e}.fcall{text-align:center}}

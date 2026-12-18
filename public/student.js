@@ -68,7 +68,12 @@ async function home() {
       <label>Họ và tên<input id="name" autocomplete="off" placeholder="Nguyễn Văn An"></label>
       <label>Lớp<input id="cls" list="cl" placeholder="12A1"><datalist id="cl">${h.classes.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label></div>
       <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><button>Đăng nhập</button><p class="err" id="err"></p></form>`}
-    ${nav}${quick}`;
+    ${nav}${quick}
+    <footer class="foot"><div class="fbrand"><img src="/logo.svg" alt=""><div><b>Thi và ôn tập trực tuyến</b><small>Dao có mài mới sắc, người có học mới nên</small></div></div>
+      <div class="fcontact"><span class="flabel">Liên hệ hỗ trợ</span>
+        <div class="fperson"><span class="avatar">Đ</span><div><b>Thầy Đức</b><a class="phone" href="tel:0974531689">📞 0974 531 689</a></div></div></div>
+      <a class="fcall" href="tel:0974531689">Gọi cho thầy</a>
+      <div class="fcopy">© ${new Date().getFullYear()} · Trang web phục vụ học tập tại lớp</div></footer>`;
   if (me.name) $('#out').onclick = logout;
   else $('#signin').onsubmit = async e => {
     e.preventDefault();
