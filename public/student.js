@@ -11,7 +11,6 @@ function logout() {
   document.cookie = 'hs=; path=/; Max-Age=0'; store.set('current', null); location.reload();
 }
 let queueTimer;
-const opened = new Set(); // các mục ôn tập đang mở
 
 async function home() {
   clearTimeout(queueTimer); stopReading(); cleanup();
@@ -28,13 +27,18 @@ async function home() {
     const ls = h.lessons.filter(match), ex = practice.filter(match);
     return { n: ls.length + ex.length, html: (ls.length ? '<h4>Tài liệu học</h4>' + ls.map(lessonCard).join('') : '') + (ex.length ? '<h4>Đề luyện tập</h4>' + ex.map(card).join('') : '') || '<p class="muted">Chưa có nội dung.</p>' };
   };
-  const fold = (key, title, match) => { const c = content(match); return `<details data-key="${key}" ${opened.has(key) ? 'open' : ''}><summary>${title} <span class="muted">(${c.n})</span></summary>${c.html}</details>`; };
   const known = x => PROGRAMS.some(p => p[0] === x.program) && GRADES.includes(x.grade);
-  const groups = PROGRAMS.map(([p, t]) => `<h3>${t}</h3>` + GRADES.map(g => fold(p + g, 'Khối ' + g, x => x.program === p && x.grade === g)).join('')).join('')
-    + (content(x => !known(x)).n ? '<h3>Nội dung khác</h3>' + fold('other', 'Chưa phân loại', x => !known(x)) : '');
+  const mini = l => `<button class="row" data-lesson="${l.id}"><span class="ico">📖</span><span><b>${esc(l.title)}</b><small>${l.count ? `📝 ${l.count} câu luyện tập${l.readMinutes ? ` · đọc ${l.readMinutes} phút để mở` : ''}` : 'Tài liệu'}${l.subject ? ' · ' + esc(l.subject) : ''}</small></span></button>`;
+  const miniEx = e => `<button class="row" data-id="${e.id}" data-mon="" data-phone="1"><span class="ico">🧩</span><span><b>${esc(e.title)}</b><small>Đề luyện tập · ${e.count} câu</small></span></button>`;
+  const grade = (title, sub, match, cls = '') => {
+    const ls = h.lessons.filter(match), ex = practice.filter(match), n = ls.length + ex.length;
+    return `<div class="grade ${cls}" tabindex="0"><div class="gbtn"><b>${title}</b><small>${n ? n + ' nội dung' : 'Sắp có'}</small></div>
+      <div class="pop"><div class="pophead">${sub}</div>${ls.map(mini).join('')}${ex.map(miniEx).join('') || ''}${n ? '' : '<p class="muted">Chưa có nội dung.</p>'}</div></div>`;
+  };
+  const groups = PROGRAMS.map(([p, t], i) => `<div class="prog p${i}"><h3>${t}</h3><div class="grades">${GRADES.map(g => grade(g, t + ' · Khối ' + g, x => x.program === p && x.grade === g)).join('')}</div></div>`).join('')
+    + (h.lessons.concat(practice).some(x => !known(x)) ? `<div class="prog"><h3>Nội dung khác</h3><div class="grades">${grade('Khác', 'Chưa phân loại', x => !known(x))}</div></div>` : '');
   document.body.classList.add('home');
-  app.innerHTML = `<div class="hero"><a class="teacher" href="/admin.html">Giáo viên</a>
-      <img src="/logo.svg" alt="Logo"><h1>Thi trắc nghiệm online</h1>
+  app.innerHTML = `<div class="hero"><img src="/logo.svg" alt="Logo"><p class="kicker">&lt;/&gt; TIN HỌC</p><h1>Thi &amp; Ôn tập trực tuyến</h1><p class="code"><span>print("Xin chào, Tin học!")</span></p>
       <div class="marquee"><span>Trang web cá nhân chỉ phục vụ cho việc học tập ở lớp.</span></div></div>
     ${me.name ? `<div class="card who">👋 Xin chào <b>${esc(me.name)}</b> — Lớp <b>${esc(me.cls)}</b> <button class="alt" id="out">Đăng xuất</button><p class="err" id="err"></p></div>`
       : `<form class="card who" id="signin"><h3>Đăng nhập một lần để thi và ôn tập</h3><div class="grid">
@@ -42,8 +46,8 @@ async function home() {
       <label>Lớp<input id="cls" list="cl" placeholder="12A1"><datalist id="cl">${h.classes.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label></div>
       <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><button>Đăng nhập</button><p class="err" id="err"></p></form>`}
     <div class="columns">
-      <section class="side exam"><h2>📝 Thi, kiểm tra</h2>${list('exam')}</section>
-      <section class="side practice"><h2>📚 Ôn tập</h2>${groups}</section></div>`;
+      <section class="side exam"><h2><span>📝</span> Thi, kiểm tra</h2>${list('exam')}</section>
+      <section class="side practice"><h2><span>📚</span> Ôn tập</h2><p class="hint">Rê chuột vào khối để xem các bài học</p>${groups}</section></div>`;
   if (me.name) $('#out').onclick = logout;
   else $('#signin').onsubmit = async e => {
     e.preventDefault();
@@ -56,7 +60,10 @@ async function home() {
       else err.textContent = x.message;
     }
   };
-  app.querySelectorAll('details').forEach(d => d.ontoggle = () => d.open ? opened.add(d.dataset.key) : opened.delete(d.dataset.key));
+  // Rê chuột để xem bài; trên điện thoại chạm để mở
+  const grades = [...app.querySelectorAll('.grade')];
+  grades.forEach(g => g.querySelector('.gbtn').onclick = e => { e.stopPropagation(); const on = g.classList.contains('open'); grades.forEach(x => x.classList.remove('open')); g.classList.toggle('open', !on); });
+  document.onclick = e => { if (!e.target.closest('.grade')) grades.forEach(x => x.classList.remove('open')); };
   app.querySelectorAll('button[data-lesson]').forEach(b => b.onclick = () => openLesson(b.dataset.lesson));
   app.querySelectorAll('button[data-id]').forEach(b => b.onclick = () => start(b));
 }
@@ -209,7 +216,6 @@ function open_(data) {
   answers = S.questions.map((_, i) => local?.[i] ?? S.answers[i] ?? null);
   store.set('current', ids());
   $('#title').textContent = `${S.title} — ${S.name} (${S.cls})`;
-  $('#adminLink').classList.add('hide');
   const offset = S.serverNow - Date.now();
   if (S.deadline) {
     const tick = () => {
@@ -324,7 +330,7 @@ function showResult(r) {
         S = { ...cur, ...d };
         // Đã thoát trình duyệt thì không hiện lại kết quả của lần đăng nhập trước
         if (d.result && !me.name) { S = null; store.set('current', null); return await home(); }
-        if (d.result) { $('#adminLink').classList.add('hide'); return showResult(d.result); }
+        if (d.result) return showResult(d.result);
         return open_(d);
       } catch (e) { if (e.status !== 404) throw e; store.set('current', null); }
     }

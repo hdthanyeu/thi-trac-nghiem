@@ -20,7 +20,7 @@
 ## 4. Địa chỉ sử dụng
 Xem ở mục **Domains** của dự án, dạng `https://TEN-DU-AN.vercel.app`.
 - Học sinh: địa chỉ trên
-- Giáo viên: thêm `/admin.html`
+- Giáo viên: thêm `/giaovien` (không có nút nào dẫn tới trang này ở màn hình học sinh)
 
 ## 5. Dùng lần đầu
 Lớp học → nhập Excel → Đề thi → Tạo đề mới → Mở đề. Hãy thi thử bằng một máy trước khi dùng thật.

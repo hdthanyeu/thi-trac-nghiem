@@ -11,7 +11,7 @@ http.createServer(async (req, res) => {
     res.json = o => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(o)); };
     return handler(req, res);
   }
-  const f = req.url.split('?')[0].replace(/^\/$/, '/index.html');
+  const f = req.url.split('?')[0].replace(/^\/$/, '/index.html').replace(/^\/giaovien\/?$/, '/admin.html');
   if (!/^\/[\w.-]+$/.test(f)) { res.statusCode = 404; return res.end(); }
   try { const d = await readFile(new URL('./public' + f, import.meta.url)); res.setHeader('Content-Type', types[f.split('.').pop()] || 'text/plain'); res.end(d); }
   catch { res.statusCode = 404; res.end('404'); }
