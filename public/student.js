@@ -7,13 +7,13 @@ const me = { name: '', cls: '', code: '' }; // giữ họ tên, lớp khi quay v
 const opened = new Set(); // các mục ôn tập đang mở
 
 async function home() {
-  cleanup();
+  stopReading(); cleanup();
   const h = await api('home');
   const list = m => h.exams.filter(e => e.mode === m).map(e => `
     <div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}${e.maxViolations ? ` · Rời màn hình ${e.maxViolations} lần sẽ bị thu bài` : ''}</div>
     <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}" data-phone="${e.allowPhone ? 1 : ''}" data-closed="${e.closed ? 1 : ''}">${e.closed ? 'Xem điểm và đáp án' : m === 'exam' ? 'Vào thi / Xem kết quả' : 'Luyện tập'}</button></div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>';
   const lessonCard = l => `<div class="card item"><b>${esc(l.title)}</b><div class="muted">${esc([l.subject, l.classes.length ? 'Lớp ' + l.classes.join(', ') : ''].filter(Boolean).join(' · '))}</div>
-    <button data-lesson="${l.id}">Xem bài</button></div>`;
+    ${l.count ? `<div class="muted">📝 ${l.count} câu luyện tập${l.readMinutes ? ` · đọc lý thuyết ${l.readMinutes} phút để mở` : ''}</div>` : ''}<button data-lesson="${l.id}">Xem bài</button></div>`;
   const practice = h.exams.filter(e => e.mode === 'practice');
   const card = e => `<div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}</div>
     <button data-id="${e.id}" data-mon="" data-phone="1">Luyện tập</button></div>`;
@@ -47,17 +47,70 @@ async function openLesson(id) {
   const err = $('#err'); err.textContent = '';
   const fail = m => { err.textContent = m; err.scrollIntoView({ block: 'center' }); };
   if (!me.name.trim() || !me.cls.trim()) return fail('Em hãy nhập họ tên và lớp để xem bài.');
-  try {
-    const { lesson } = await api('lesson', { id, ...me });
-    document.body.classList.remove('home');
-    $('#title').textContent = 'Ôn tập';
-    app.innerHTML = '<button class="alt" id="back">← Về trang chủ</button>' + lessonView(lesson);
-    mathify(app); scrollTo(0, 0);
-    $('#back').onclick = () => { $('#title').textContent = 'Thi trắc nghiệm online'; home(); };
-  } catch (e) {
+  try { showLesson(await api('lesson', { id, ...me })); }
+  catch (e) {
     if (e.message !== 'NEED_CODE') return fail(e.message);
     $('#codeBox').classList.remove('hide'); fail('Em nhập thêm mã học sinh rồi bấm lại.');
   }
+}
+
+let reading;
+const stopReading = () => clearInterval(reading);
+const leaveLesson = () => { stopReading(); $('#title').textContent = 'Thi trắc nghiệm online'; home(); };
+
+// Lý thuyết; đọc đủ số phút thì nút luyện tập mới mở (đồng hồ dừng khi rời trang)
+function showLesson(d) {
+  stopReading();
+  const { lesson, ticket } = d;
+  let left = d.waitLeft, tickCount = 0, busy = false;
+  document.body.classList.remove('home');
+  $('#title').textContent = 'Ôn tập';
+  app.innerHTML = '<button class="alt" id="back">← Về trang chủ</button>' + lessonView(lesson) +
+    (lesson.count ? `<div class="card"><h3>Luyện tập (${lesson.count} câu, làm không giới hạn số lần)</h3><p class="muted" id="wait"></p><button id="go">Làm bài luyện tập</button></div>` : '');
+  mathify(app); scrollTo(0, 0);
+  $('#back').onclick = leaveLesson;
+  if (!lesson.count) return;
+  const paint = () => {
+    $('#go').disabled = left > 0;
+    $('#wait').textContent = left > 0 ? `⏳ Em đọc lý thuyết thêm ${Math.floor(left / 60)} phút ${left % 60} giây nữa để mở phần luyện tập.` : '✅ Em đã có thể làm bài.';
+  };
+  const sync = async () => {
+    if (busy) return;
+    busy = true;
+    try { left = (await api('reading', { ticket })).waitLeft; paint(); } catch {} finally { busy = false; }
+  };
+  paint();
+  if (left > 0) reading = setInterval(() => {
+    if (document.hidden) return;
+    if (left > 0) left--;
+    paint();
+    if (++tickCount % 30 === 0 || left === 0) sync();
+    if (left === 0 && !busy) stopReading();
+  }, 1000);
+  $('#go').onclick = () => doPractice(d);
+}
+
+async function doPractice(d) {
+  stopReading();
+  try {
+    const p = await api('practice', { ticket: d.ticket }), ans = p.questions.map(() => null);
+    const again = `<button class="alt" id="theory">Xem lại lý thuyết</button><button class="alt" id="back">Về trang chủ</button>`;
+    const bind = () => { $('#back').onclick = leaveLesson; $('#theory').onclick = () => showLesson({ ...d, waitLeft: 0 }); };
+    app.innerHTML = `<h3>${esc(d.lesson.title)}</h3>` + p.questions.map((q, j) => `<section class="card"><p class="q"><b>Câu ${j + 1}.</b> ${rich(q.q, p.images)}</p>${questionBody(q, j, null, p.images)}</section>`).join('') +
+      `<div class="card"><button id="done">Nộp bài</button>${again}<p class="err" id="err"></p></div>`;
+    mathify(app); scrollTo(0, 0); bind();
+    app.oninput = e => readAnswer(e.target, p.questions, ans);
+    $('#done').onclick = async () => {
+      const miss = p.questions.filter((q, j) => !isDone(q, ans[j])).length;
+      if (miss && !confirm(`Còn ${miss} câu chưa làm xong. Vẫn nộp bài?`)) return;
+      try {
+        const r = await api('answer', { sheet: p.sheet, answers: ans });
+        app.innerHTML = `<div class="card"><h2>Kết quả luyện tập</h2><div class="score">${r.score}</div><button id="redo">Làm lại</button>${again}</div>` + answerView(r);
+        mathify(app); scrollTo(0, 0); bind();
+        $('#redo').onclick = () => doPractice(d);
+      } catch (e) { $('#err').textContent = e.message; }
+    };
+  } catch (e) { alert(e.message); }
 }
 
 // Điện thoại, máy tính bảng không chia sẻ được màn hình (iPad đời mới tự nhận là máy Mac)
@@ -122,19 +175,12 @@ function open_(data) {
     S.questions.map((q, j) => {
       const head = q.type !== lastType ? `<h3>${{ mc: 'PHẦN I. Trắc nghiệm nhiều phương án lựa chọn', tf: 'PHẦN II. Trắc nghiệm đúng sai', sa: 'PHẦN III. Trắc nghiệm trả lời ngắn' }[lastType = q.type]}</h3>` : '';
       const a = answers[j];
-      const body = q.type === 'mc' ? q.opts.map((o, i) => `<label class="opt"><input type="radio" name="q${j}" value="${i}" ${a === i ? 'checked' : ''}><b>${'ABCD'[i]}.</b> ${rich(o, S.images)}</label>`).join('')
-        : q.type === 'tf' ? q.items.map((t, i) => `<div class="opt tf"><span><b>${'abcd'[i]})</b> ${rich(t, S.images)}</span><span>
-            <label><input type="radio" name="q${j}_${i}" value="1" ${a?.[i] === true ? 'checked' : ''}>Đúng</label><label><input type="radio" name="q${j}_${i}" value="0" ${a?.[i] === false ? 'checked' : ''}>Sai</label></span></div>`).join('')
-        : `<input name="q${j}" maxlength="30" placeholder="Nhập đáp án" value="${esc(a ?? '')}">`;
+      const body = questionBody(q, j, a, S.images);
       return head + `<section class="card" id="c${j}"><p class="q"><b>Câu ${j + 1}.</b> ${rich(q.q, S.images)}</p>${body}</section>`;
     }).join('') + `<div class="card"><button id="submit">Nộp bài</button> <span class="muted" id="status">Bài làm được lưu tự động.${S.monitor && isPhone ? ' Không chuyển sang ứng dụng khác hay tắt màn hình: mỗi lần rời đi đều bị ghi lại.' : ''}</span></div>`;
   mathify(app); mark();
   app.oninput = e => {
-    const m = /^q(\d+)(?:_(\d+))?$/.exec(e.target.name || ''); if (!m) return;
-    const j = +m[1], q = S.questions[j];
-    if (q.type === 'mc') answers[j] = +e.target.value;
-    else if (q.type === 'tf') { answers[j] = answers[j] || q.items.map(() => null); answers[j][+m[2]] = e.target.value === '1'; }
-    else answers[j] = e.target.value;
+    if (!readAnswer(e.target, S.questions, answers)) return;
     dirty = true; store.set('ans:' + S.attemptId, answers); mark();
   };
   app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => $('#c' + b.dataset.go).scrollIntoView({ behavior: 'smooth', block: 'center' }));

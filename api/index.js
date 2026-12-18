@@ -108,6 +108,36 @@ async function track(who, kind) {
   await setH('seen', who.sKey, { name: who.name, cls: who.cls, code: who.code, last: Date.now() });
 }
 
+const validQuestion = q => q?.q && (q.type === 'mc' ? q.opts?.length > 1 && q.ans >= 0 && q.ans < q.opts.length
+  : q.type === 'tf' ? q.items?.length > 1 && q.items.every(x => typeof x.v === 'boolean')
+  : q.type === 'sa' && String(q.ans ?? '') !== '');
+
+// Phiếu có chữ ký của máy chủ: luyện tập không giới hạn lần mà không phải lưu từng bài
+const seal = o => { const b = Buffer.from(JSON.stringify(o)).toString('base64url'); return b + '.' + sign('t:' + b); };
+function unseal(t) {
+  const [b, mac] = String(t || '').split('.');
+  need(password() && mac && same(mac, sign('t:' + b)), 'Phiên làm bài không còn hợp lệ. Em mở lại bài.');
+  const o = JSON.parse(Buffer.from(b, 'base64url'));
+  need(o.until > Date.now(), 'Phiên làm bài đã hết hạn. Em mở lại bài.');
+  return o;
+}
+
+async function lessonData(id) {
+  const meta = await cached('lm:' + id, () => getH('lessons', String(id)));
+  need(meta && meta.published, 'Tài liệu không còn được mở.', 404);
+  return cached('lb:' + id, async () => ({ ...meta, ...JSON.parse(await redis('GET', 'lesson:' + meta.id) || '{}') }));
+}
+
+// Cộng dồn thời gian đọc lý thuyết; mỗi lần báo tối đa 40 giây nên không tính lúc đã rời trang
+async function readLeft(lesson, k, opening) {
+  const need_ = (lesson.readMinutes || 0) * 60;
+  if (!need_ || !lesson.quiz?.length) return 0;
+  const now = Date.now(), old = await getH('read:' + lesson.id, k) || { sec: 0, last: now };
+  const sec = old.sec + (opening ? 0 : Math.min((now - old.last) / 1000, 40));
+  if (old.sec < need_) await setH('read:' + lesson.id, k, { sec, last: now });
+  return Math.max(0, Math.ceil(need_ - sec - 2));
+}
+
 const student = {
   home() { return cached('home', () => student.freshHome()); },
 
@@ -124,10 +154,35 @@ const student = {
   },
 
   async lesson({ id, name, cls, code }) {
-    const meta = await getH('lessons', String(id));
-    need(meta && meta.published, 'Tài liệu không còn được mở.', 404);
-    await track(await identify({ classes: [], mode: 'practice' }, { name, cls, code }), 'tailieu');
-    return { lesson: { ...meta, ...JSON.parse(await redis('GET', 'lesson:' + meta.id) || '{}') } };
+    const l = await lessonData(id);
+    const who = await identify({ classes: [], mode: 'practice' }, { name, cls, code });
+    await track(who, 'tailieu');
+    const { quiz, shuffle, points, ...shown } = l; // không gửi câu hỏi, đáp án khi đang đọc
+    return { lesson: { ...shown, count: quiz?.length || 0 }, waitLeft: await readLeft(l, who.sKey, true),
+      ticket: seal({ id: l.id, who, until: Date.now() + 12 * 3600000 }) };
+  },
+
+  async reading({ ticket }) {
+    const t = unseal(ticket);
+    return { waitLeft: await readLeft(await lessonData(t.id), t.who.sKey) };
+  },
+
+  async practice({ ticket }) {
+    const t = unseal(ticket), l = await lessonData(t.id);
+    need(l.quiz?.length, 'Bài này chưa có phần luyện tập.');
+    need(!await readLeft(l, t.who.sKey), 'Em cần đọc đủ thời gian phần lý thuyết trước.');
+    await track(t.who, 'luyen');
+    const layout = makeLayout({ questions: l.quiz, shuffleQ: l.shuffle, shuffleA: l.shuffle });
+    return { questions: publicQuestions({ questions: l.quiz }, layout), images: l.images,
+      sheet: seal({ id: l.id, layout, at: l.updatedAt, until: Date.now() + 12 * 3600000 }) };
+  },
+
+  async answer({ sheet, answers }) {
+    const t = unseal(sheet), l = await lessonData(t.id);
+    need(l.updatedAt === t.at, 'Giáo viên vừa sửa bài. Em bấm làm lại.');
+    const quiz = { questions: l.quiz, points: l.points };
+    const { score } = grade(quiz, t.layout, answers);
+    return { score, review: review(quiz, t.layout, Array.isArray(answers) ? answers : []), images: l.images };
   },
 
   // Đã nộp bài thì chỉ trả điểm và đáp án, không tạo bài mới
@@ -248,17 +303,22 @@ const admin = {
   },
   async saveLesson({ lesson: l }) {
     need(l && String(l.title || '').trim(), 'Tài liệu chưa có tên.');
-    const body = JSON.stringify({ text: String(l.text || ''), images: l.images || {},
-      videos: (l.videos || []).map(v => String(v).trim()).filter(v => /^https:\/\//.test(v)).slice(0, 30) });
+    const quiz = Array.isArray(l.quiz) ? l.quiz : [];
+    quiz.forEach((q, i) => need(validQuestion(q), 'Câu luyện tập ' + (i + 1) + ' chưa hợp lệ.'));
+    const p = (v, d) => Number(v) > 0 ? Number(v) : d;
+    const body = JSON.stringify({ text: String(l.text || ''), html: String(l.html || ''), images: l.images || {},
+      videos: (l.videos || []).map(v => String(v).trim()).filter(v => /^https:\/\//.test(v)).slice(0, 30),
+      quiz, shuffle: l.shuffle !== false, points: { mc: p(l.points?.mc, .25), tf: p(l.points?.tf, 1), sa: p(l.points?.sa, .25) } });
     need(body.length <= 900000, 'Tài liệu quá nặng. Hãy bớt ảnh hoặc tách thành nhiều bài.');
     const old = l.id ? await getH('lessons', String(l.id)) : null;
     const meta = { id: old?.id || randomUUID().slice(0, 8), createdAt: old?.createdAt || Date.now(), title: String(l.title).trim().slice(0, 150),
-      subject: String(l.subject || '').slice(0, 50), ...groupOf(l), classes: (l.classes || []).map(String), published: !!l.published };
+      subject: String(l.subject || '').slice(0, 50), ...groupOf(l), classes: (l.classes || []).map(String), published: !!l.published,
+      count: quiz.length, readMinutes: Math.min(Math.max(Number(l.readMinutes) || 0, 0), 180), updatedAt: Date.now() };
     await redis('SET', 'lesson:' + meta.id, body);
     await setH('lessons', meta.id, meta);
     return { id: meta.id };
   },
-  async deleteLesson({ id }) { await redis('HDEL', 'lessons', String(id)); await redis('DEL', 'lesson:' + id); return {}; },
+  async deleteLesson({ id }) { await redis('HDEL', 'lessons', String(id)); await redis('DEL', 'lesson:' + id, 'read:' + id); return {}; },
   async overview() {
     const exams = Object.values(await allH('exams')).sort((a, b) => b.createdAt - a.createdAt);
     return { classes: await allH('classes'), exams: exams.map(({ questions, images, ...e }) => ({ ...e, count: questions.length })) };
@@ -278,9 +338,7 @@ const admin = {
     need(e && String(e.title || '').trim(), 'Đề chưa có tên.');
     need(Array.isArray(e.questions) && e.questions.length, 'Đề chưa có câu hỏi.');
     e.questions.forEach((q, i) => {
-      const ok = q.q && (q.type === 'mc' ? q.opts?.length > 1 && q.ans >= 0 && q.ans < q.opts.length
-        : q.type === 'tf' ? q.items?.length > 1 && q.items.every(x => typeof x.v === 'boolean')
-        : q.type === 'sa' && String(q.ans ?? '') !== '');
+      const ok = validQuestion(q);
       need(ok, 'Câu ' + (i + 1) + ' chưa hợp lệ.');
     });
     const old = e.id ? await getH('exams', e.id) : null;

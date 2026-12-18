@@ -46,7 +46,7 @@ async function home() {
 
 function toText(e) {
   return e.questions.map((q, i) => `Câu ${i + 1}. ${q.q}\n` + (q.type === 'mc' ? q.opts.map((o, k) => `${k === q.ans ? '*' : ''}${'ABCD'[k]}. ${o}`).join('\n')
-    : q.type === 'tf' ? q.items.map((x, k) => `${x.v ? '*' : ''}${'abcd'[k]}) ${x.t}`).join('\n') : `Đáp án: ${q.ans}`) + (q.type === 'tf' && !q.items.some(x => x.v) ? '\nĐáp án: ' + 'S'.repeat(q.items.length) : '')).join('\n\n');
+    : q.type === 'tf' ? q.items.map((x, k) => `${x.v ? '*' : ''}${'abcd'[k]}) ${x.t}${x.ex ? ` [Đáp án: ${x.v ? 'ĐÚNG' : 'SAI'} (${x.ex})]` : ''}`).join('\n') : `Đáp án: ${q.ans}`) + (q.explain ? '\nGiải thích: ' + q.explain : '') + (q.type === 'tf' && !q.items.some(x => x.v) ? '\nĐáp án: ' + 'S'.repeat(q.items.length) : '')).join('\n\n');
 }
 
 const SAMPLE = `Câu 1. Đạo hàm của hàm số $y = x^2$ là
@@ -72,7 +72,7 @@ async function shrink(src) {
   return c.toDataURL('image/jpeg', .75);
 }
 
-async function readDocx(file, images) {
+async function docxDom(file, images) {
   // Đoạn văn thụt lề bằng thước của Word: đổi thành dấu cách để giữ thụt đầu dòng
   const transformDocument = mammoth.transforms.paragraph(p => {
     const spaces = Math.round(Number(p.indent?.start || 0) / 180);
@@ -97,7 +97,33 @@ async function readDocx(file, images) {
   }
   // Xuống dòng mềm (Shift+Enter)
   for (const br of doc.querySelectorAll('br')) br.replaceWith('\n');
-  return [...doc.body.querySelectorAll('p,li,h1,h2,h3,h4')].map(p => p.textContent).join('\n');
+  return doc.body;
+}
+const linesOf = nodes => { const box = document.createElement('div'); box.append(...nodes.map(n => n.cloneNode(true))); return [...box.querySelectorAll('p,li,h1,h2,h3,h4')].map(p => p.textContent).join('\n'); };
+const readDocx = async (file, images) => linesOf([...(await docxDom(file, images)).children]);
+
+// Một tệp gồm hai phần: kiến thức (giữ nguyên trình bày) và luyện tập (đọc thành câu hỏi)
+async function readLessonFile(file, images) {
+  const nodes = [...(await docxDom(file, images)).children];
+  const at = nodes.findIndex(n => /^\s*(PHẦN\s+B\b|(PHẦN\s+[\p{L}\d]+\s*[.:\-–]?\s*)?(PHẦN\s+)?(LUYỆN TẬP|ĐỀ KIỂM TRA|BÀI TẬP TRẮC NGHIỆM))/u.test(n.textContent));
+  if (at < 1) throw new Error('Không tìm thấy chỗ bắt đầu phần luyện tập. Hãy thêm một dòng "PHẦN B. LUYỆN TẬP" trước các câu hỏi.');
+  // Bỏ dấu * đánh dấu gạch chân trong phần lý thuyết (nếu có)
+  const theory = nodes.slice(0, at).map(n => { const c = n.cloneNode(true); c.querySelectorAll('u').forEach(u => { if (u.firstChild?.textContent === '*') u.firstChild.remove(); }); return c.outerHTML; }).join('');
+  const rest = linesOf(nodes.slice(at)), parsed = parseExam(rest);
+  // Điểm từng phần ghi trong tiêu đề, ví dụ "PHẦN I ... (7.0 điểm)"
+  const points = {};
+  for (const [t, roman] of [['mc', 'I'], ['tf', 'II'], ['sa', 'III']]) {
+    const m = new RegExp(`PHẦN\\s+${roman}(?![IVX])[^\\n]*\\(\\s*([\\d.,]+)\\s*điểm`, 'i').exec(rest);
+    const n = parsed.questions.filter(q => q.type === t).length;
+    if (m && n) points[t] = Number(m[1].replace(',', '.')) / n;
+  }
+  return { html: theory, quiz: parsed.questions, errors: parsed.errors, points };
+}
+
+function quizView(quiz, images) {
+  return quiz.map((q, i) => `<div class="card"><p class="q"><b>Câu ${i + 1}.</b> ${rich(q.q, images)}</p>${q.type === 'mc' ? q.opts.map((o, k) => `<div class="opt ${k === q.ans ? 'ok' : ''}">${'ABCD'[k]}. ${rich(o, images)}</div>`).join('')
+    : q.type === 'tf' ? q.items.map((o, k) => `<div class="opt ${o.v ? 'ok' : 'bad'}">${'abcd'[k]}) ${rich(o.t, images)} — <i>${o.v ? 'Đúng' : 'Sai'}</i></div>${explainHtml(o.ex, images)}`).join('')
+    : `<div class="opt ok">Đáp án: ${esc(q.ans)}</div>`}${explainHtml(q.explain, images)}</div>`).join('');
 }
 
 function edit(e) {
@@ -141,8 +167,7 @@ function edit(e) {
     $('#preview').innerHTML = `<p><b>Ngân hàng: ${p.questions.length} câu hợp lệ</b> (Phần I: ${n('mc')}, Phần II: ${n('tf')}, Phần III: ${n('sa')})<br>
       <b>Mỗi học sinh làm: ${draw[0] + draw[1] + draw[2]} câu</b> (Phần I: ${draw[0]}, Phần II: ${draw[1]}, Phần III: ${draw[2]})</p>${short.map(m => `<p class="muted">${m}</p>`).join('')}
       ${p.errors.length ? `<details class="err"><summary>Bỏ qua ${p.errors.length} câu lỗi (bấm để xem)</summary>${p.errors.map(m => `<div>${esc(m)}</div>`).join('')}</details>` : ''}` +
-      p.questions.map((q, i) => `<div class="card"><p class="q"><b>Câu ${i + 1}.</b> ${rich(q.q, images)}</p>${q.type === 'mc' ? q.opts.map((o, k) => `<div class="opt ${k === q.ans ? 'ok' : ''}">${'ABCD'[k]}. ${rich(o, images)}</div>`).join('')
-        : q.type === 'tf' ? q.items.map((o, k) => `<div class="opt ${o.v ? 'ok' : 'bad'}">${'abcd'[k]}) ${rich(o.t, images)} — <i>${o.v ? 'Đúng' : 'Sai'}</i></div>`).join('') : `<div class="opt ok">Đáp án: ${esc(q.ans)}</div>`}</div>`).join('');
+      quizView(p.questions, images);
     mathify($('#preview'));
     return p;
   };
@@ -264,10 +289,15 @@ async function lessons() {
 
 function editLesson(x = { published: true, classes: [], images: {}, videos: [], text: '' }) {
   const images = { ...x.images };
+  let html = x.html || '', quiz = x.quiz || [], points = x.points, errors = [];
   app.innerHTML = `<div class="card"><h2>${x.id ? 'Sửa tài liệu' : 'Thêm tài liệu ôn tập'}</h2><div class="grid">
     <label>Tên bài<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" value="${esc(x.subject || '')}"></label>${groupSelects(x)}</div>
     <p><b>Dành cho lớp</b> (chỉ để ghi chú)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
-    <label>Nội dung<textarea id="text" placeholder="Gõ hoặc dán nội dung ôn tập">${esc(x.text)}</textarea></label>
+    <div class="card"><h3>Tải nguyên tệp ôn tập (Word .docx)</h3><p class="muted">Tệp gồm <b>phần kiến thức</b> rồi đến <b>phần luyện tập</b> (bắt đầu bằng "PHẦN B" hoặc "LUYỆN TẬP"). Đáp án: gạch chân chữ cái đầu. Giải thích: thêm dòng "Giải thích: ..." ngay dưới các phương án.</p>
+    <input type="file" id="whole" accept=".docx"><p id="info"></p><button class="alt" id="drop">Bỏ tệp đã tải</button>
+    <label>Số phút học sinh phải đọc lý thuyết mới được luyện tập (0 = không bắt buộc)<input type="number" min="0" max="180" id="mins" value="${x.readMinutes ?? 5}"></label>
+    <label><input type="checkbox" id="mix" ${x.shuffle === false ? '' : 'checked'}>Đảo câu và phương án mỗi lần làm</label></div>
+    <label>Nội dung gõ thêm (không bắt buộc)<textarea id="text" placeholder="Gõ hoặc dán nội dung ôn tập">${esc(x.text)}</textarea></label>
     <label>Chèn hình ảnh (đặt con trỏ vào chỗ muốn chèn rồi chọn ảnh)<input type="file" id="pics" accept="image/*" multiple></label>
     <label>Hoặc lấy nội dung từ file Word (.docx)<input type="file" id="word" accept=".docx"></label>
     <label>Video: mỗi dòng một đường link YouTube hoặc Google Drive<textarea id="videos" style="min-height:90px">${esc(x.videos.join('\n'))}</textarea></label>
@@ -275,8 +305,21 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     <button class="alt" id="prev">Xem trước</button><button id="save">Lưu tài liệu</button></div><div id="preview"></div>`;
   const read = () => ({ id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, text: $('#text').value,
     classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), published: $('#pub').checked,
+    html, quiz, points, readMinutes: $('#mins').value, shuffle: $('#mix').checked,
     videos: $('#videos').value.split(/\s+/).filter(Boolean),
-    images: Object.fromEntries(Object.entries(images).filter(([k]) => $('#text').value.includes(`[[img:${k}]]`))) });
+    images: Object.fromEntries(Object.entries(images).filter(([k]) => ($('#text').value + html + JSON.stringify(quiz)).includes(`[[img:${k}]]`))) });
+  const info = () => {
+    $('#info').innerHTML = html || quiz.length ? `<b>Đã có phần kiến thức và ${quiz.length} câu luyện tập</b> (${quiz.filter(q => q.explain || q.items?.some(i => i.ex)).length} câu có giải thích). Bấm "Xem trước" để kiểm tra.${errors.map(m => `<span class="err"><br>Bỏ qua: ${esc(m)}</span>`).join('')}` : '';
+    $('#drop').classList.toggle('hide', !html && !quiz.length);
+  };
+  info();
+  $('#whole').onchange = guard(async e => {
+    const f = e.target.files[0]; if (!f) return;
+    ({ html, quiz, points, errors } = await readLessonFile(f, images));
+    if (!$('#title').value) $('#title').value = f.name.replace(/\.docx$/i, '');
+    e.target.value = ''; info(); $('#prev').click();
+  });
+  $('#drop').onclick = () => { html = ''; quiz = []; errors = []; info(); $('#preview').innerHTML = ''; };
   const insert = s => { const t = $('#text'); t.setRangeText(s, t.selectionStart, t.selectionEnd, 'end'); };
   $('#pics').onchange = guard(async e => {
     let i = 0;
@@ -293,7 +336,7 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
   $('#prev').onclick = () => {
     const l = read(), bad = l.videos.filter(v => !v.startsWith('https://'));
     if (bad.length) alert('Đường link phải bắt đầu bằng https:// — ' + bad.join(', '));
-    $('#preview').innerHTML = lessonView(l); mathify($('#preview'));
+    $('#preview').innerHTML = lessonView(l) + (quiz.length ? '<h3>Phần luyện tập (học sinh chỉ thấy đáp án sau khi nộp)</h3>' + quizView(quiz, images) : ''); mathify($('#preview'));
   };
   $('#save').onclick = guard(async () => { await call('saveLesson', { lesson: read() }); await lessons(); });
 }

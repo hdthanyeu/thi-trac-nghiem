@@ -131,3 +131,35 @@ assert.equal((await call('visits', { token: t4 })).counts['12a1|HS1|tailieu'], 2
 assert.equal((await call('visits')).code, 401);
 assert.deepEqual((await call('getLesson', { token: t4, id: bai.id })).lesson.grade, '10');
 console.log('KIỂM TRA LƯỢT TRUY CẬP ĐẠT');
+
+// Ôn tập nguyên tệp: đọc lý thuyết đủ phút mới được luyện tập, làm không giới hạn, có giải thích
+const q5 = parseExam(`PHẦN II. ĐÚNG SAI
+TÌNH HUỐNG: Lan học Python.
+Câu 1 (Đánh giá): Đúng hay sai?
+*a) x [Đáp án: ĐÚNG]
+b) y [Đáp án: SAI (vì z (thế)).]
+PHẦN III
+Câu 2. Số?
+Đáp án: 2
+Giải thích: vì vậy`);
+assert.deepEqual(q5.errors, []);
+assert.ok(q5.questions[0].q.startsWith('TÌNH HUỐNG'));
+assert.deepEqual(q5.questions[0].items, [{ t: 'x', v: true }, { t: 'y', v: false, ex: 'vì z (thế)' }]);
+assert.equal(q5.questions[1].explain, 'vì vậy');
+const { token: t5 } = await call('login', { password: 'matkhauthu1' });
+const ot = await call('saveLesson', { token: t5, lesson: { title: 'B16', html: '<p>Lý thuyết</p>', quiz: q5.questions, readMinutes: 1, published: true } });
+const clock = Date.now; let skew = 0; Date.now = () => clock() + skew;
+const d1 = await call('lesson', { id: ot.id, name: 'Nguyễn Văn An', cls: '12A1' });
+assert.equal(d1.lesson.quiz, undefined); assert.equal(d1.waitLeft, 58);
+assert.equal((await call('practice', { ticket: d1.ticket })).code, 400);
+skew += 600000; assert.ok((await call('reading', { ticket: d1.ticket })).waitLeft > 0, 'rời trang lâu không được tính');
+skew += 30000; await call('reading', { ticket: d1.ticket });
+for (let i = 0; i < 2; i++) {
+  const pr = await call('practice', { ticket: d1.ticket });
+  assert.ok(!/"v"|"ex"|explain|"ans"/.test(JSON.stringify(pr.questions)));
+  const rs = await call('answer', { sheet: pr.sheet, answers: [] });
+  assert.equal(rs.review.find(q => q.type === 'sa').explain, 'vì vậy');
+}
+assert.equal((await call('practice', { ticket: d1.ticket + 'x' })).code, 400);
+Date.now = clock;
+console.log('KIỂM TRA ÔN TẬP NGUYÊN TỆP ĐẠT');
