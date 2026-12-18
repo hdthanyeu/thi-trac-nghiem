@@ -20,9 +20,13 @@ function login() {
 async function load() {
   clearInterval(poll);
   $('#print')?.remove();
-  $('#nav').innerHTML = '<button class="alt" id="n1">Đề thi</button><button class="alt" id="n2">Lớp học</button><button class="alt" id="n4">Tài liệu ôn tập</button><button class="alt" id="n5">Lượt truy cập</button><button class="alt" id="n3">Thoát</button>';
+  $('#nav').innerHTML = '<button class="alt" id="n1">Đề thi</button><button class="alt" id="n2">Lớp học</button><button class="alt" id="n4">Tài liệu ôn tập</button><button class="alt" id="n5">Lượt truy cập</button><button class="alt" id="n6">⚡ Tốc độ</button><button class="alt" id="n3">Thoát</button>';
   $('#n4').onclick = guard(lessons);
   $('#n5').onclick = guard(visits);
+  $('#n6').onclick = guard(async () => {
+    const t0 = performance.now(), r = await call('speed'), rtt = Math.round(performance.now() - t0);
+    alert('Máy chủ Vercel đặt tại vùng: ' + r.region + '\nMáy chủ → cơ sở dữ liệu: ' + r.redisMs + ' ms\nMáy này → máy chủ (cả hai chặng): ' + rtt + ' ms\n\nNếu "máy chủ → cơ sở dữ liệu" trên 100 ms thì hai nơi đang đặt xa nhau.');
+  });
   $('#n1').onclick = guard(home); $('#n2').onclick = guard(classes);
   $('#n3').onclick = () => { token = null; store.set('token', null); login(); };
   data = await call('overview');
@@ -275,10 +279,11 @@ async function results(id) {
 async function lessons() {
   await load();
   const { lessons: list } = await call('lessons');
-  app.innerHTML = '<button id="new">+ Thêm tài liệu</button>' + (list.map(l => `<div class="card"><b>${esc(l.title)}</b>
+  app.innerHTML = '<button id="new">+ Thêm tài liệu</button><button class="alt" id="stat">📊 Thống kê học tập</button>' + (list.map(l => `<div class="card"><b>${esc(l.title)}</b>
     <div class="muted">${esc(groupName(l))} · ${esc(l.subject)} · ${l.published ? '🟢 Học sinh đang xem được' : '⚪ Đang ẩn'}</div>
     <div data-id="${l.id}"><button data-a="edit" class="alt">Sửa</button><button data-a="del" class="red">Xoá</button></div></div>`).join('') || '<p class="muted">Chưa có tài liệu nào.</p>');
   $('#new').onclick = () => editLesson();
+  $('#stat').onclick = guard(lessonStats);
   app.querySelectorAll('[data-a]').forEach(b => b.onclick = guard(async () => {
     const id = b.parentElement.dataset.id;
     if (b.dataset.a === 'edit') editLesson((await call('getLesson', { id })).lesson);
@@ -336,6 +341,53 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
 }
 
 const when = t => new Date(t).toLocaleString('vi');
+
+// Thống kê học tập theo lớp: thời gian đọc, thời gian làm bài, điểm lần 1 và lần 2
+async function lessonStats() {
+  await load();
+  const st = await call('lessonStats');
+  const norm = s => String(s || '').normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const people = new Map();
+  for (const [cls, list] of Object.entries(data.classes)) for (const s of list) people.set(norm(cls) + '|' + s.code, { cls, code: s.code, name: s.name });
+  for (const [k, v] of Object.entries(st.seen)) if (!people.has(k)) people.set(k, { cls: v.cls, code: v.code, name: v.name });
+  const clsNames = [...new Set([...people.values()].map(p => p.cls))].sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
+  const dur = s => !s ? '—' : s < 60 ? '< 1 phút' : s < 3600 ? Math.round(s / 60) + ' phút' : Math.floor(s / 3600) + ' giờ ' + Math.round(s % 3600 / 60) + ' phút';
+  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  const num = v => v == null ? '—' : String(Math.round(v * 100) / 100).replace('.', ',');
+  app.innerHTML = `<div class="card"><h2>📊 Thống kê học tập (ôn tập)</h2>
+    <div class="grid"><label>Lớp<select id="sc"><option value="">Tất cả các lớp</option>${clsNames.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
+    <label>Bài ôn tập<select id="sl"><option value="">Tất cả các bài</option>${st.lessons.map(l => `<option value="${l.id}">${esc(l.title)}</option>`).join('')}</select></label></div>
+    <button class="alt" id="sr">Làm mới</button><button class="alt" id="sx">Xuất Excel</button><button class="alt" id="sb">← Tài liệu ôn tập</button>
+    <p class="muted">Thời gian đọc: tính khi học sinh mở bài và đang xem trang (rời trang hoặc chuyển tab thì dừng). Lần 1, lần 2: điểm của lần làm bài luyện tập thứ nhất, thứ hai. Chọn "Tất cả các bài" thì lấy điểm trung bình các bài.</p>
+    <h3>Tổng hợp theo lớp</h3><div id="byc"></div><h3>Chi tiết từng học sinh</h3><div id="bys"></div></div>`;
+  let rows = [];
+  const compute = () => {
+    const ids = $('#sl').value ? [$('#sl').value] : st.lessons.map(l => l.id), only = $('#sc').value;
+    rows = [...people.entries()].filter(([, p]) => !only || p.cls === only).map(([k, p]) => {
+      let read = 0, took = 0, tries = 0, best = null, studied = false; const firsts = [], seconds = [], lasts = [];
+      for (const id of ids) {
+        const d = st.data[id] || {}, r = d.read?.[k], t = d.tries?.[k] || [];
+        if (r) { read += r.sec; studied = true; }
+        for (const x of t) took += x.took || 0;
+        tries += t.length;
+        if (t.length) { studied = true; firsts.push(t[0].score); lasts.push(t[t.length - 1].score); if (t[1]) seconds.push(t[1].score); const mx = Math.max(...t.map(x => x.score)); best = best == null ? mx : Math.max(best, mx); }
+      }
+      const first = avg(firsts), second = avg(seconds);
+      return { ...p, read, took, tries, best, studied, first, second, last: avg(lasts), gain: first != null && second != null ? avg(ids.map(id => { const t = st.data[id]?.tries?.[k]; return t?.[1] ? t[1].score - t[0].score : null; }).filter(x => x != null)) : null };
+    }).sort((a, b) => a.cls.localeCompare(b.cls, 'vi', { numeric: true }) || a.name.split(' ').pop().localeCompare(b.name.split(' ').pop(), 'vi') || a.name.localeCompare(b.name, 'vi'));
+    const byClass = {};
+    for (const r of rows) (byClass[r.cls] ||= []).push(r);
+    $('#byc').innerHTML = `<table><tr><th>Lớp</th><th>Sĩ số</th><th>Đã học</th><th>Đã làm bài</th><th>Tổng giờ học</th><th>TB đọc / em</th><th>TB lần 1</th><th>TB lần 2</th><th>Tăng (lần 2 − lần 1)</th></tr>` +
+      Object.entries(byClass).map(([c, l]) => { const s = l.filter(r => r.studied);
+        return `<tr><td><b>${esc(c)}</b></td><td>${l.length}</td><td>${s.length}</td><td>${l.filter(r => r.tries).length}</td><td>${dur(l.reduce((a, r) => a + r.read + r.took, 0))}</td><td>${dur(avg(s.map(r => r.read)) || 0)}</td><td>${num(avg(l.filter(r => r.first != null).map(r => r.first)))}</td><td>${num(avg(l.filter(r => r.second != null).map(r => r.second)))}</td><td>${num(avg(l.filter(r => r.gain != null).map(r => r.gain)))}</td></tr>`; }).join('') + '</table>';
+    $('#bys').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ và tên</th><th>Đọc lý thuyết</th><th>Làm bài</th><th>Tổng thời gian học</th><th>Số lần làm</th><th>Lần 1</th><th>Lần 2</th><th>Cao nhất</th><th>Lần cuối</th></tr>` +
+      rows.map(r => `<tr class="${r.studied ? '' : 'muted'}"><td>${esc(r.cls)}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${dur(r.read)}</td><td>${dur(r.took)}</td><td><b>${dur(r.read + r.took)}</b></td><td>${r.tries || '—'}</td><td>${num(r.first)}</td><td>${num(r.second)}</td><td>${num(r.best)}</td><td>${num(r.last)}</td></tr>`).join('') + '</table>';
+  };
+  $('#sc').onchange = $('#sl').onchange = compute;
+  $('#sr').onclick = guard(lessonStats); $('#sb').onclick = guard(lessons);
+  $('#sx').onclick = guard(() => sheet(rows.map(r => ({ 'Lớp': r.cls, 'Mã HS': r.code, 'Họ và tên': r.name, 'Đọc lý thuyết (phút)': Math.round(r.read / 6) / 10, 'Làm bài (phút)': Math.round(r.took / 6) / 10, 'Tổng thời gian học (phút)': Math.round((r.read + r.took) / 6) / 10, 'Số lần làm': r.tries, 'Lần 1': r.first ?? '', 'Lần 2': r.second ?? '', 'Cao nhất': r.best ?? '', 'Lần cuối': r.last ?? '' })), 'thong-ke-hoc-tap.xlsx'));
+  compute();
+}
 
 async function visits() {
   await load();

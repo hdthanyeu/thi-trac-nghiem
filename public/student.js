@@ -51,7 +51,7 @@ async function home() {
     + (h.lessons.concat(practice).some(x => !known(x)) ? `<div class="prog"><h3>Nội dung khác</h3><div class="grades">${grade('Khác', 'Chưa phân loại', x => !known(x))}</div></div>` : '');
   document.body.classList.add('home');
   app.innerHTML = `<div class="hero"><img src="/logo.svg" alt="Logo"><h1>Thi &amp; Ôn tập trực tuyến</h1>
-      <div class="marquee"><span>Trang web cá nhân chỉ phục vụ cho việc học tập ở lớp.</span></div></div>
+      <div class="marquee"><span>Dao có mài mới sắc, người có học mới nên</span></div></div>
     ${me.name ? `<div class="card who">👋 Xin chào <b>${esc(me.name)}</b> — Lớp <b>${esc(me.cls)}</b> <button class="alt" id="out">Đăng xuất</button><p class="err" id="err"></p></div>`
       : `<form class="card who" id="signin"><h3>Đăng nhập một lần để thi và ôn tập</h3><div class="grid">
       <label>Họ và tên<input id="name" autocomplete="off" placeholder="Nguyễn Văn An"></label>
@@ -72,6 +72,12 @@ async function home() {
       else err.textContent = x.message;
     }
   };
+  // Nhập tên xong bấm Enter: nhảy sang ô Lớp; nhập lớp xong bấm Enter: đăng nhập luôn
+  if (!me.name) {
+    $('#name').enterKeyHint = 'next'; $('#cls').enterKeyHint = 'go'; $('#code').enterKeyHint = 'go';
+    $('#name').onkeydown = e => { if (e.key === 'Enter' && !$('#cls').value.trim()) { e.preventDefault(); $('#cls').focus(); } };
+    if (matchMedia('(hover:hover)').matches) $('#name').focus();
+  }
   // Rê chuột để xem bài; trên điện thoại chạm để mở
   const grades = [...app.querySelectorAll('.grade')];
   grades.forEach(g => g.querySelector('.gbtn').onclick = e => { e.stopPropagation(); const on = g.classList.contains('open'); grades.forEach(x => x.classList.remove('open')); g.classList.toggle('open', !on); });
@@ -103,8 +109,8 @@ function showLesson(d) {
     (lesson.count ? `<div class="card readbar"><h3>Luyện tập (${lesson.count} câu, làm không giới hạn số lần)</h3><p class="muted" id="wait"></p><button id="go">Làm bài luyện tập</button></div>` : '');
   mathify(app); scrollTo(0, 0);
   $('#back').onclick = leaveLesson;
-  if (!lesson.count) return;
   const paint = () => {
+    if (!lesson.count) return;
     $('#go').disabled = left > 0;
     $('.readbar').classList.toggle('waiting', left > 0);
     $('#wait').textContent = left > 0 ? `⏳ Em đọc lý thuyết thêm ${Math.floor(left / 60)} phút ${left % 60} giây nữa để mở phần luyện tập.` : '✅ Em đã có thể làm bài.';
@@ -115,14 +121,15 @@ function showLesson(d) {
     try { left = (await api('reading', { ticket })).waitLeft; paint(); } catch {} finally { busy = false; }
   };
   paint();
-  if (left > 0) reading = setInterval(() => {
+  // Báo thời gian đang đọc về máy chủ (cả khi không bắt buộc) để giáo viên thống kê
+  reading = setInterval(() => {
     if (document.hidden) return;
+    const before = left;
     if (left > 0) left--;
     paint();
-    if (++tickCount % 30 === 0 || left === 0) sync();
-    if (left === 0 && !busy) stopReading();
+    if (++tickCount % 30 === 0 || (before > 0 && left === 0)) sync();
   }, 1000);
-  $('#go').onclick = () => doPractice(d);
+  if (lesson.count) $('#go').onclick = () => doPractice(d);
 }
 
 async function doPractice(d) {

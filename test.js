@@ -201,3 +201,27 @@ const c0 = Date.now; Date.now = () => c0() + 61000;
 assert.ok((await call('start', { ...who, examId: hen.id })).questions, 'đến giờ tự mở');
 Date.now = c0;
 console.log('KIỂM TRA ĐĂNG NHẬP VÀ PHÒNG CHỜ ĐẠT');
+
+// Dòng "→ Giải thích chi tiết" không được dính vào phương án khi đang ôn tập; thống kê học tập
+const { token: t8 } = await call('login', { password: 'matkhauthu1' });
+const gt = 'PHẦN I. TRẮC NGHIỆM (7.0 điểm)\nCâu 1 (Nhận biết): Biểu mẫu là gì?\n  A. Công cụ nhập liệu\n  → Giải thích chi tiết: Biểu mẫu dùng để nhập dữ liệu.\n  *B. Giao diện\n  C. Báo cáo\n  D. Truy vấn';
+const pg = parseExam(gt).questions[0];
+assert.equal(pg.opts[0], 'Công cụ nhập liệu'); assert.equal(pg.explain, 'Biểu mẫu dùng để nhập dữ liệu.');
+const cleaned = cleanQuiz([{ type: 'mc', q: 'Q', opts: ['A1\n→ Giải thích chi tiết: vì sao', 'B1'], ans: 1 }])[0];
+assert.equal(cleaned.opts[0], 'A1'); assert.equal(cleaned.explain, 'vì sao');
+const ls = await call('saveLesson', { token: t8, lesson: { title: 'TK', html: '<p>LT</p>', quiz: [{ type: 'mc', q: 'Q?', opts: ['A1\n→ Giải thích chi tiết: lộ', 'B1'], ans: 1 }], readMinutes: 0, grade: '10', program: 'coban', published: true } });
+const dd = await call('lesson', { id: ls.id, name: 'Nguyễn Văn An', cls: '12A1' });
+await call('reading', { ticket: dd.ticket });
+const pq = await call('practice', { ticket: dd.ticket });
+assert.ok(!/Giải thích|lộ/.test(JSON.stringify(pq.questions)), 'không lộ giải thích khi đang làm');
+const a1 = await call('answer', { sheet: pq.sheet, answers: [] });
+await call('answer', { sheet: pq.sheet, answers: [] });
+assert.ok(/lộ/.test(JSON.stringify(a1.review)), 'nộp xong mới có giải thích');
+const pq2 = await call('practice', { ticket: dd.ticket });
+await call('answer', { sheet: pq2.sheet, answers: [] });
+const stt = await call('lessonStats', { token: t8 });
+const tr = stt.data[ls.id].tries['12a1|' + Object.keys(stt.seen).find(k => k.startsWith('12a1|')).split('|')[1]];
+assert.equal(tr.length, 2, 'lần 1, lần 2; nộp trùng một phiếu chỉ tính một lần');
+assert.ok(stt.data[ls.id].read && (await call('lessonStats', {})).code === 401);
+assert.equal((await call('speed', { token: t8 })).region, 'máy cục bộ');
+console.log('KIỂM TRA GIẢI THÍCH VÀ THỐNG KÊ HỌC TẬP ĐẠT');

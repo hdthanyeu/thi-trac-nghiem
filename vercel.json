@@ -1,1 +1,6 @@
-{ "rewrites": [ { "source": "/giaovien", "destination": "/admin.html" } ] }
+{
+  "rewrites": [ { "source": "/giaovien", "destination": "/admin.html" } ],
+  "headers": [
+    { "source": "/(.*)\\.(js|css|svg|png|ico)", "headers": [ { "key": "Cache-Control", "value": "public, max-age=60, stale-while-revalidate=86400" } ] }
+  ]
+}

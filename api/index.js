@@ -1,6 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import '../public/parser.js';
-import { redis, getH, setH, allH } from '../lib/store.js';
+import { redis, getH, setH, allH, pipe } from '../lib/store.js';
 import { makeLayout, drawCounts, publicQuestions, grade, review } from '../lib/exam.js';
 
 class Fail extends Error { constructor(m, code = 400) { super(m); this.code = code; } }
@@ -46,13 +46,15 @@ async function getAttempt(b) {
 
 const expired = a => a.deadline && Date.now() > a.deadline + 30000;
 
+const classesNow = () => cached('classes', () => allH('classes'));
+
 async function canSeeAnswers(exam) {
   if (exam.mode === 'practice' || exam.showAnswers === 'now') return true;
   if (exam.showAnswers !== 'all') return false;
   if (!exam.open || (exam.closesAt && Date.now() > exam.closesAt)) return true;
   // "Khi tất cả thi xong": mọi học sinh trong danh sách các lớp dự thi đã nộp
-  const classes = await allH('classes');
-  const att = Object.values(await allH('att:' + exam.id)), res = await allH('res:' + exam.id);
+  const [classes, attAll, res] = await Promise.all([classesNow(), allH('att:' + exam.id), allH('res:' + exam.id)]);
+  const att = Object.values(attAll);
   for (const a of att) if (!res[a.id] && expired(a)) res[a.id] = await finish(exam, a);
   // Đề không chọn lớp: tính các lớp đã có học sinh vào thi
   const names = exam.classes.length ? exam.classes : Object.keys(classes).filter(c => att.some(a => norm(a.cls) === norm(c)));
@@ -90,7 +92,7 @@ async function identify(exam, { name, cls, code }) {
   cls = String(cls || '').trim().slice(0, 20);
   need(name && cls, 'Em hãy nhập họ tên và lớp.');
   need(!exam.classes.length || exam.classes.map(norm).includes(norm(cls)), 'Đề này không dành cho lớp ' + cls + '.');
-  const classes = await allH('classes');
+  const classes = await classesNow();
   const className = Object.keys(classes).find(c => norm(c) === norm(cls));
   if (!className) {
     need(exam.mode === 'practice', 'Lớp ' + cls + ' chưa có danh sách. Em báo giáo viên.');
@@ -108,8 +110,8 @@ const groupOf = x => ({ program: ['chuyen', 'coban'].includes(x.program) ? x.pro
 
 // Đếm lượt truy cập của học sinh: kiem = vào kiểm tra, luyen = luyện tập, tailieu = xem tài liệu, ketqua = xem kết quả
 async function track(who, kind) {
-  await redis('HINCRBY', 'visits', who.sKey + '|' + kind, 1);
-  await setH('seen', who.sKey, { name: who.name, cls: who.cls, code: who.code, last: Date.now() });
+  await pipe([['HINCRBY', 'visits', who.sKey + '|' + kind, 1],
+    ['HSET', 'seen', who.sKey, JSON.stringify({ name: who.name, cls: who.cls, code: who.code, last: Date.now() })]]);
 }
 
 const validQuestion = q => q?.q && (q.type === 'mc' ? q.opts?.length > 1 && q.ans >= 0 && q.ans < q.opts.length
@@ -136,17 +138,17 @@ const fullLesson = async meta => splitLesson({ ...meta, ...JSON.parse(await redi
 
 // Cộng dồn thời gian đọc lý thuyết; mỗi lần báo tối đa 40 giây nên không tính lúc đã rời trang
 async function readLeft(lesson, k, opening) {
-  const need_ = (lesson.readMinutes || 0) * 60;
-  if (!need_ || !lesson.quiz?.length) return 0;
+  const need_ = lesson.quiz?.length ? (lesson.readMinutes || 0) * 60 : 0;
   const now = Date.now(), old = await getH('read:' + lesson.id, k) || { sec: 0, last: now };
   const sec = old.sec + (opening ? 0 : Math.min((now - old.last) / 1000, 40));
-  if (old.sec < need_) await setH('read:' + lesson.id, k, { sec, last: now });
+  // Luôn ghi lại thời gian đọc để giáo viên thống kê số giờ học
+  await setH('read:' + lesson.id, k, { sec: Math.round(sec), last: now });
   return Math.max(0, Math.ceil(need_ - sec - 2));
 }
 
 const student = {
   async signin({ name, cls, code }) {
-    const known = Object.keys(await allH('classes'));
+    const known = Object.keys(await classesNow());
     // Đã có danh sách lớp thì phải đúng lớp, đúng họ tên
     const who = await identify({ classes: [], mode: known.length ? 'exam' : 'practice' }, { name, cls, code });
     return { name: who.name, cls: who.cls, code: who.code };
@@ -164,11 +166,11 @@ const student = {
   home() { return cached('home', () => student.freshHome()); },
 
   async freshHome() {
-    const [exams, classes] = [await allH('exams'), await allH('classes')];
-    const lessons = Object.values(await allH('lessons')).filter(l => l.published).sort((a, b) => b.createdAt - a.createdAt);
-    const closed = [];
-    for (const e of Object.values(exams))
-      if (!examOpen(e) && e.mode === 'exam' && e.showAnswers !== 'never' && await redis('HLEN', 'res:' + e.id)) closed.push(e);
+    const [exams, classes, allLessons] = await Promise.all([allH('exams'), allH('classes'), allH('lessons')]);
+    const lessons = Object.values(allLessons).filter(l => l.published).sort((a, b) => b.createdAt - a.createdAt);
+    const cand = Object.values(exams).filter(e => !examOpen(e) && e.mode === 'exam' && e.showAnswers !== 'never');
+    const has = await Promise.all(cand.map(e => redis('HLEN', 'res:' + e.id)));
+    const closed = cand.filter((e, i) => has[i]);
     return { lessons, classes: Object.keys(classes).sort((a, b) => a.localeCompare(b, 'vi', { numeric: true })),
       exams: [...Object.values(exams).filter(examOpen), ...closed].sort((a, b) => b.createdAt - a.createdAt).map(e => ({
         id: e.id, title: e.title, subject: e.subject, mode: e.mode, duration: e.duration,
@@ -196,7 +198,7 @@ const student = {
     await track(t.who, 'luyen');
     const layout = makeLayout({ questions: l.quiz, shuffleQ: l.shuffle, shuffleA: l.shuffle });
     return { questions: publicQuestions({ questions: l.quiz }, layout), images: l.images,
-      sheet: seal({ id: l.id, layout, at: l.updatedAt, until: Date.now() + 12 * 3600000 }) };
+      sheet: seal({ id: l.id, layout, at: l.updatedAt, who: t.who, iat: Date.now(), nonce: randomUUID(), until: Date.now() + 12 * 3600000 }) };
   },
 
   async answer({ sheet, answers }) {
@@ -204,6 +206,14 @@ const student = {
     need(l.updatedAt === t.at, 'Giáo viên vừa sửa bài. Em bấm làm lại.');
     const quiz = { questions: l.quiz, points: l.points };
     const { score } = grade(quiz, t.layout, answers);
+    // Ghi lại từng lần làm (lần 1, lần 2…) để thống kê; bấm nộp hai lần cùng một phiếu chỉ tính một lần
+    if (t.who) {
+      const old = await getH('try:' + l.id, t.who.sKey) || [];
+      if (!old.some(x => x.n === t.nonce)) {
+        old.push({ n: t.nonce, score, at: Date.now(), took: Math.round(Math.min(Math.max(0, (Date.now() - t.iat) / 1000), 3600)) });
+        await setH('try:' + l.id, t.who.sKey, old.slice(-30));
+      }
+    }
     return { score, review: review(quiz, t.layout, Array.isArray(answers) ? answers : []), images: l.images };
   },
 
@@ -321,6 +331,18 @@ function session(exam, att) {
 const clearExam = id => redis('DEL', 'wait:' + id, 'att:' + id, 'res:' + id, 'ans:' + id, 'vio:' + id, 'stu:' + id);
 
 const admin = {
+  // Thống kê học tập: thời gian đọc, thời gian làm bài, các lần làm của từng học sinh
+  async lessonStats() {
+    const lessons = Object.values(await allH('lessons')).sort((a, b) => b.createdAt - a.createdAt);
+    const [seen, classes, ...rest] = await Promise.all([allH('seen'), allH('classes'), ...lessons.flatMap(l => [allH('read:' + l.id), allH('try:' + l.id)])]);
+    return { seen, lessons: lessons.map(l => ({ id: l.id, title: l.title, program: l.program, grade: l.grade, count: l.count, readMinutes: l.readMinutes })),
+      data: Object.fromEntries(lessons.map((l, i) => [l.id, { read: rest[2 * i], tries: rest[2 * i + 1] }])) };
+  },
+  // Đo tốc độ: vùng đặt máy chủ và thời gian máy chủ gọi cơ sở dữ liệu
+  async speed() {
+    const t = Date.now(); await redis('GET', 'ping');
+    return { region: process.env.VERCEL_REGION || 'máy cục bộ', redisMs: Date.now() - t };
+  },
   async visits() { return { counts: await allH('visits'), seen: await allH('seen') }; },
   async clearVisits() { await redis('DEL', 'visits', 'seen'); return {}; },
   async lessons() { return { lessons: Object.values(await allH('lessons')).sort((a, b) => b.createdAt - a.createdAt) }; },
@@ -346,7 +368,7 @@ const admin = {
     await setH('lessons', meta.id, meta);
     return { id: meta.id };
   },
-  async deleteLesson({ id }) { await redis('HDEL', 'lessons', String(id)); await redis('DEL', 'lesson:' + id, 'read:' + id); return {}; },
+  async deleteLesson({ id }) { await redis('HDEL', 'lessons', String(id)); await redis('DEL', 'lesson:' + id, 'read:' + id, 'try:' + id); return {}; },
   async overview() {
     const exams = Object.values(await allH('exams')).sort((a, b) => b.createdAt - a.createdAt);
     return { classes: await allH('classes'), exams: exams.map(({ questions, images, ...e }) => ({ ...e, count: questions.length, waiting: e.open && waiting(e) })) };

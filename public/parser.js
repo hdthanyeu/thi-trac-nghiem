@@ -47,7 +47,7 @@
       if ((m = /^Câu\s*\d+\s*(?:\([^)]{0,80}\))?\s*[.:)]?\s*(.*)$/i.exec(line))) { close(); cur = { head: line.length > 60 ? line.slice(0, 60) + '…' : line, q: context ? context + '\n' + m[1] : m[1], opts: [], items: [] }; context = ''; last = null; }
       else if (/^PHẦN\s+[IVX\d]+/i.test(line) || /^[-–— ]*(HẾT|HƯỚNG DẪN CHẤM.*|BẢNG ĐÁP ÁN.*|ĐÁP ÁN VÀ .*)[-–— ]*$/.test(line)) { close(); }
       else if (!cur) { if (context || /^(TÌNH HUỐNG|Tình huống|Đọc (đoạn|thông tin|tình huống))/.test(line)) context += (context ? '\n' : '') + line; }
-      else if ((m = /^(?:Giải\s*thích|Hướng\s*dẫn(?:\s*giải)?|Lời\s*giải)\s*[:.]\s*(.*)$/i.exec(line))) cur.ex = last = { t: m[1] };
+      else if ((m = /^[\s→➔➜➤►▶▸•·\-–—>]*(?:Giải\s*thích(?:\s*chi\s*tiết)?|Hướng\s*dẫn(?:\s*giải)?|Lời\s*giải)\s*[:.]\s*(.*)$/i.exec(line))) cur.ex = last = { t: m[1] };
       else if ((m = /^Đáp\s*án\s*[:.]\s*(.+)$/i.exec(line))) cur.key = m[1];
       else if ((m = /^(\*)?\s*([A-D])[.)]\s*(.*)$/.exec(line))) cur.opts.push(last = { t: m[3], mark: !!m[1] });
       else if ((m = /^(\*)?\s*([a-d])\)\s*(.*)$/.exec(line))) cur.items.push(last = { t: m[3], mark: !!m[1] });
@@ -72,7 +72,24 @@
   }
 
   // Câu hỏi và đáp án lỡ nằm trong phần chữ của bài ôn tập: tách ra để học sinh không nhìn thấy trước
-  function splitLesson(l) {
+  // Bài đã lưu từ trước có dòng giải thích lỡ dính vào phương án: tách ra để học sinh không nhìn thấy trước khi nộp
+  function cleanQuiz(qs) {
+    const cut = t => {
+      const m = /\n[ \t→➔➜➤►▶▸•·\-–—>]*(?:Giải\s*thích(?:\s*chi\s*tiết)?|Hướng\s*dẫn(?:\s*giải)?|Lời\s*giải)\s*[:.]\s*/i.exec(t);
+      return m ? [t.slice(0, m.index).trimEnd(), t.slice(m.index + m[0].length).trim()] : [t, ''];
+    };
+    return (qs || []).map(q => {
+      let ex = q.explain || '';
+      const fix = s => { const [a, b] = cut(String(s)); if (b && !ex) ex = b; return a; };
+      if (q.type === 'mc') q = { ...q, opts: q.opts.map(fix) };
+      else if (q.type === 'tf') q = { ...q, items: q.items.map(x => { const [a, b] = cut(String(x.t)); return b ? { ...x, t: a, ex: x.ex || b } : x; }) };
+      else q = { ...q, q: fix(q.q) };
+      return ex ? { ...q, explain: ex } : q;
+    });
+  }
+
+  function splitLesson(l) { const o = splitLesson0(l); return o.quiz ? { ...o, quiz: cleanQuiz(o.quiz) } : o; }
+  function splitLesson0(l) {
     const lines = String(l.text || '').normalize('NFC').split('\n');
     let at = lines.findIndex(s => PRACTICE_HEAD.test(s));
     if (at < 0) at = lines.findIndex(s => /^\s*PHẦN\s+I(?![IVX]).*TRẮC NGHIỆM/i.test(s));
@@ -84,5 +101,5 @@
     return { ...l, text: l.html ? '' : lines.slice(0, at).join('\n').trimEnd(), quiz: has ? l.quiz : found,
       points: has ? l.points : sectionPoints(rest, found), readMinutes: l.readMinutes ?? 5 };
   }
-  Object.assign(root, { parseExam, sectionPoints, splitLesson, PRACTICE_HEAD });
+  Object.assign(root, { parseExam, sectionPoints, splitLesson, cleanQuiz, PRACTICE_HEAD });
 })(typeof window !== 'undefined' ? window : globalThis);
