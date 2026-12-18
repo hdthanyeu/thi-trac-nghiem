@@ -40,15 +40,21 @@ async function getAttempt(b) {
   return { att, exam };
 }
 
+const expired = a => a.deadline && Date.now() > a.deadline + 30000;
+
 async function canSeeAnswers(exam) {
   if (exam.mode === 'practice' || exam.showAnswers === 'now') return true;
   if (exam.showAnswers !== 'all') return false;
   if (!exam.open || (exam.closesAt && Date.now() > exam.closesAt)) return true;
   // "Khi tất cả thi xong": mọi học sinh trong danh sách các lớp dự thi đã nộp
   const classes = await allH('classes');
-  const expected = exam.classes.flatMap(c => (classes[c] || []).map(s => norm(c) + '|' + s.code));
+  const att = Object.values(await allH('att:' + exam.id)), res = await allH('res:' + exam.id);
+  for (const a of att) if (!res[a.id] && expired(a)) res[a.id] = await finish(exam, a);
+  // Đề không chọn lớp: tính các lớp đã có học sinh vào thi
+  const names = exam.classes.length ? exam.classes : Object.keys(classes).filter(c => att.some(a => norm(a.cls) === norm(c)));
+  const expected = names.flatMap(c => (classes[c] || []).map(s => norm(c) + '|' + s.code));
   if (!expected.length) return false;
-  const done = new Set(Object.values(await allH('res:' + exam.id)).map(r => norm(r.cls) + '|' + r.code));
+  const done = new Set(Object.values(res).map(r => norm(r.cls) + '|' + r.code));
   return expected.every(k => done.has(k));
 }
 
@@ -74,16 +80,38 @@ async function finish(exam, att, answers, reason) {
 const maxVio = e => e.mode === 'practice' ? 0 : e.maxViolations ?? 2;
 const total = e => Object.values(drawCounts(e)).reduce((a, b) => a + b, 0);
 
+// Kiểm tra họ tên, lớp (và mã nếu trùng tên) theo danh sách giáo viên nhập
+async function identify(exam, { name, cls, code }) {
+  name = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  cls = String(cls || '').trim().slice(0, 20);
+  need(name && cls, 'Em hãy nhập họ tên và lớp.');
+  need(!exam.classes.length || exam.classes.map(norm).includes(norm(cls)), 'Đề này không dành cho lớp ' + cls + '.');
+  const classes = await allH('classes');
+  const className = Object.keys(classes).find(c => norm(c) === norm(cls));
+  if (!className) {
+    need(exam.mode === 'practice', 'Lớp ' + cls + ' chưa có danh sách. Em báo giáo viên.');
+    return { name, cls, code: '', sKey: norm(cls) + '|' + norm(name) };
+  }
+  let found = classes[className].filter(s => norm(s.name) === norm(name));
+  if (code) found = found.filter(s => norm(s.code) === norm(code));
+  need(found.length, 'Không tìm thấy em trong danh sách lớp ' + className + '. Hãy nhập đúng họ tên có dấu.');
+  need(found.length === 1, 'NEED_CODE');
+  return { name: found[0].name, cls: className, code: found[0].code, sKey: norm(className) + '|' + found[0].code };
+}
+
 const student = {
   home() { return cached('home', () => student.freshHome()); },
 
   async freshHome() {
     const [exams, classes] = [await allH('exams'), await allH('classes')];
     const lessons = Object.values(await allH('lessons')).filter(l => l.published).sort((a, b) => b.createdAt - a.createdAt);
+    const closed = [];
+    for (const e of Object.values(exams))
+      if (!examOpen(e) && e.mode === 'exam' && e.showAnswers !== 'never' && await redis('HLEN', 'res:' + e.id)) closed.push(e);
     return { lessons, classes: Object.keys(classes).sort((a, b) => a.localeCompare(b, 'vi', { numeric: true })),
-      exams: Object.values(exams).filter(examOpen).sort((a, b) => b.createdAt - a.createdAt).map(e => ({
+      exams: [...Object.values(exams).filter(examOpen), ...closed].sort((a, b) => b.createdAt - a.createdAt).map(e => ({
         id: e.id, title: e.title, subject: e.subject, mode: e.mode, duration: e.duration,
-        classes: e.classes, monitor: e.monitor, allowPhone: e.allowPhone !== false, maxViolations: maxVio(e), count: total(e) })) };
+        classes: e.classes, monitor: e.monitor, allowPhone: e.allowPhone !== false, maxViolations: maxVio(e), count: total(e), closed: !examOpen(e) })) };
   },
 
   async lesson({ id }) {
@@ -92,30 +120,34 @@ const student = {
     return { lesson: { ...meta, ...JSON.parse(await redis('GET', 'lesson:' + meta.id) || '{}') } };
   },
 
+  // Đã nộp bài thì chỉ trả điểm và đáp án, không tạo bài mới
+  async lookup({ examId, name, cls, code }) {
+    const exam = await getH('exams', String(examId));
+    need(exam, 'Đề thi không còn tồn tại.', 404);
+    if (exam.mode === 'practice') return {};
+    const who = await identify(exam, { name, cls, code });
+    const res = await allH('res:' + exam.id);
+    const mine = Object.values(await allH('att:' + exam.id)).filter(a => a.sKey === who.sKey);
+    let att = mine.find(a => res[a.id]) || mine.find(expired);
+    if (!att) {
+      need(examOpen(exam), mine.length ? 'Đề đã đóng, bài của em chưa được nộp. Em báo giáo viên.' : 'Đề đã đóng, em không có bài làm.');
+      return {};
+    }
+    const done = res[att.id] || await finish(exam, att);
+    return { examId: exam.id, attemptId: att.id, key: att.key, result: await resultFor(exam, att, done) };
+  },
+
   async start({ examId, name, cls, code, device, phone }, ctx) {
     const exam = await cached('exam:' + examId, () => getH('exams', String(examId)));
     need(exam && examOpen(exam), 'Đề thi đang đóng.');
-    name = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 60);
-    cls = String(cls || '').trim().slice(0, 20);
-    need(name && cls, 'Em hãy nhập họ tên và lớp.');
-    need(!exam.classes.length || exam.classes.map(norm).includes(norm(cls)), 'Đề này không dành cho lớp ' + cls + '.');
+    const who = await identify(exam, { name, cls, code });
+    ({ name, cls } = who);
     const practice = exam.mode === 'practice';
     const onPhone = !!phone || ctx.phone;
     need(!onPhone || !exam.monitor || exam.allowPhone !== false, 'Đề này chỉ cho thi trên máy tính.');
-    const classes = await allH('classes');
-    const className = Object.keys(classes).find(c => norm(c) === norm(cls));
-    let who = norm(name);
-    if (className) {
-      let found = classes[className].filter(s => norm(s.name) === norm(name));
-      if (code) found = found.filter(s => norm(s.code) === norm(code));
-      need(found.length, 'Không tìm thấy em trong danh sách lớp ' + className + '. Hãy nhập đúng họ tên có dấu.');
-      need(found.length === 1, 'NEED_CODE');
-      ({ name, code: who } = found[0]); cls = className;
-    } else need(practice, 'Lớp ' + cls + ' chưa có danh sách. Em báo giáo viên.');
-
     device = ctx.device || String(device || '').slice(0, 64);
     need(device, 'Không nhận diện được máy.');
-    const sKey = norm(cls) + '|' + who, id = randomUUID(), key = randomUUID();
+    const sKey = who.sKey, id = randomUUID(), key = randomUUID();
 
     if (!practice) {
       // Còn bài đang làm trên đúng máy này thì cho làm tiếp
@@ -129,7 +161,7 @@ const student = {
         throw new Fail('Em đã vào thi đề này rồi. Nếu gặp sự cố, hãy nhờ giáo viên bấm "Cho thi lại".');
       }
     }
-    const att = { id, key, name, cls, code: className ? who : '', sKey, device, phone: onPhone, layout: makeLayout(exam), startedAt: Date.now(),
+    const att = { id, key, name, cls, code: who.code, sKey, device, phone: onPhone, layout: makeLayout(exam), startedAt: Date.now(),
       deadline: exam.duration ? Date.now() + exam.duration * 60000 : 0 };
     await setH('att:' + exam.id, id, att);
     return session(exam, att);
@@ -268,7 +300,7 @@ const admin = {
     const exam = await getH('exams', id);
     // Thu bài đã hết giờ của học sinh đã tắt trang
     for (const a of Object.values(att))
-      if (!res[a.id] && a.deadline && Date.now() > a.deadline + 30000) res[a.id] = await finish(exam, a);
+      if (!res[a.id] && expired(a)) res[a.id] = await finish(exam, a);
     return { rows: Object.values(att).map(a => ({ reason: res[a.id]?.reason || '', phone: !!a.phone, id: a.id, name: a.name, cls: a.cls, code: a.code, device: a.device.slice(0, 8),
       startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, edited: !!res[a.id]?.edited, violations: vio[a.id] || 0,
       answered: (ans[a.id] || []).filter(x => x !== null && x !== '').length, total: a.layout.length })) };

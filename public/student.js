@@ -8,7 +8,7 @@ async function home() {
   const h = await api('home');
   const list = m => h.exams.filter(e => e.mode === m).map(e => `
     <div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}${e.maxViolations ? ` · Rời màn hình ${e.maxViolations} lần sẽ bị thu bài` : ''}</div>
-    <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}" data-phone="${e.allowPhone ? 1 : ''}">${m === 'exam' ? 'Vào thi' : 'Luyện tập'}</button></div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>';
+    <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}" data-phone="${e.allowPhone ? 1 : ''}" data-closed="${e.closed ? 1 : ''}">${e.closed ? 'Xem điểm và đáp án' : m === 'exam' ? 'Vào thi / Xem kết quả' : 'Luyện tập'}</button></div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>';
   document.body.classList.add('home');
   app.innerHTML = `<div class="hero"><a class="teacher" href="/admin.html">Giáo viên</a>
       <img src="/logo.svg" alt="Logo"><h1>Thi trắc nghiệm online</h1>
@@ -49,13 +49,22 @@ async function askScreen() {
   return s;
 }
 
+let notTaken = '';
 async function start(btn) {
   const err = $('#err'); err.textContent = ''; btn.disabled = true;
   try {
     if (!$('#name').value.trim() || !$('#cls').value.trim()) throw new Error('Em hãy nhập họ tên và lớp.');
+    const who = { examId: btn.dataset.id, name: $('#name').value, cls: $('#cls').value, code: $('#code').value };
+    // Hỏi máy chủ trước: em đã nộp bài thì chỉ xem kết quả, không cần chia sẻ màn hình
+    if (notTaken !== JSON.stringify(who)) {
+      const old = await api('lookup', who);
+      if (old.result) { S = { examId: old.examId, attemptId: old.attemptId, key: old.key }; showResult(old.result); return scrollTo(0, 0); }
+      if (btn.dataset.closed) throw new Error('Đề đã đóng.');
+      notTaken = JSON.stringify(who);
+    }
     if (btn.dataset.mon && isPhone && !btn.dataset.phone) throw new Error('Đề này chỉ cho thi trên máy tính.');
     if (btn.dataset.mon && !isPhone) { stream = await askScreen(); document.documentElement.requestFullscreen?.().catch(() => {}); }
-    open_(await api('start', { examId: btn.dataset.id, name: $('#name').value, cls: $('#cls').value, code: $('#code').value, device, phone: isPhone }));
+    open_(await api('start', { ...who, device, phone: isPhone }));
   } catch (e) {
     stopStream();
     if (e.message === 'NEED_CODE') { $('#codeBox').classList.remove('hide'); err.textContent = 'Em nhập thêm mã học sinh rồi bấm lại.'; }

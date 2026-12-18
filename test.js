@@ -97,3 +97,25 @@ const { token: t2 } = await call('login', { password: 'matkhauthu1' });
 assert.ok((await call('results', { token: t2, id: off.id })).rows[0].submittedAt, 'hết giờ thì tự thu');
 Date.now = realNow;
 console.log('KIỂM TRA NGÂN HÀNG ĐỀ, VI PHẠM, HẾT GIỜ ĐẠT');
+
+// Đã thi thì chỉ xem kết quả; tất cả thi xong mới thấy đáp án; giáo viên cho phép mới thi lại
+const { token: t3 } = await call('login', { password: 'matkhauthu1' });
+const kq = await call('saveExam', { token: t3, exam: { title: 'KQ', open: true, showAnswers: 'all', questions: p.questions } });
+const an = { examId: kq.id, name: 'Nguyễn Văn An', cls: '12a1' }, binh = { ...an, name: 'Trần Thị Bình' };
+assert.equal((await call('lookup', an)).result, undefined);
+const x1 = await call('start', { ...an, device: 'device-kq-1' });
+assert.equal((await call('lookup', an)).result, undefined, 'đang làm thì chưa có kết quả');
+await call('submit', { examId: kq.id, attemptId: x1.attemptId, key: x1.key, answers: [] });
+assert.equal((await call('lookup', an)).result.review, null);
+assert.equal((await call('start', { ...an, device: 'device-kq-1' })).code, 400);
+const x2 = await call('start', { ...binh, device: 'device-kq-2' });
+await call('submit', { examId: kq.id, attemptId: x2.attemptId, key: x2.key, answers: [] });
+assert.ok((await call('lookup', an)).result.review, 'đề không chọn lớp: cả lớp nộp xong thì thấy đáp án');
+await call('toggle', { token: t3, id: kq.id });
+assert.equal((await call('home')).exams.find(e => e.id === kq.id).closed, true);
+assert.ok((await call('lookup', an)).result);
+await call('allowRetake', { token: t3, id: kq.id, attemptId: x1.attemptId });
+assert.equal((await call('lookup', an)).code, 400);
+await call('toggle', { token: t3, id: kq.id });
+assert.equal((await call('start', { ...an, device: 'device-kq-9' })).code, 200);
+console.log('KIỂM TRA XEM KẾT QUẢ ĐẠT');
