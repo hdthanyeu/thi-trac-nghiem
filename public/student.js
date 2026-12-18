@@ -38,7 +38,7 @@ async function home() {
   const groups = PROGRAMS.map(([p, t], i) => `<div class="prog p${i}"><h3>${t}</h3><div class="grades">${GRADES.map(g => grade(g, t + ' · Khối ' + g, x => x.program === p && x.grade === g)).join('')}</div></div>`).join('')
     + (h.lessons.concat(practice).some(x => !known(x)) ? `<div class="prog"><h3>Nội dung khác</h3><div class="grades">${grade('Khác', 'Chưa phân loại', x => !known(x))}</div></div>` : '');
   document.body.classList.add('home');
-  app.innerHTML = `<div class="hero"><img src="/logo.svg" alt="Logo"><p class="kicker">&lt;/&gt; TIN HỌC</p><h1>Thi &amp; Ôn tập trực tuyến</h1><p class="code"><span>print("Xin chào, Tin học!")</span></p>
+  app.innerHTML = `<div class="hero"><img src="/logo.svg" alt="Logo"><h1>Thi &amp; Ôn tập trực tuyến</h1>
       <div class="marquee"><span>Trang web cá nhân chỉ phục vụ cho việc học tập ở lớp.</span></div></div>
     ${me.name ? `<div class="card who">👋 Xin chào <b>${esc(me.name)}</b> — Lớp <b>${esc(me.cls)}</b> <button class="alt" id="out">Đăng xuất</button><p class="err" id="err"></p></div>`
       : `<form class="card who" id="signin"><h3>Đăng nhập một lần để thi và ôn tập</h3><div class="grid">

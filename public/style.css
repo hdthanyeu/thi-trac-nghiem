@@ -142,3 +142,7 @@ body.home .who .err{color:#fca5a5}
 .side .row{background:#f1f5f9;color:#0f172a;margin:3px 6px;border-radius:10px}
 .side .row:hover:not(:disabled){background:#dbeafe;box-shadow:none;filter:none}
 .who .err:empty{display:none}
+/* Hai khung Thi và Ôn tập cao bằng nhau */
+.columns{align-items:stretch}
+.side{display:flex;flex-direction:column}
+.hero h1{margin-top:10px}
