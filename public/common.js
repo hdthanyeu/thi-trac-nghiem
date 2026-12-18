@@ -93,27 +93,35 @@ const groupName = x => [PROGRAMS.find(p => p[0] === x.program)?.[1], x.grade && 
 const groupSelects = x => `<label>Chương trình<select id="program">${[['', 'Chưa phân loại'], ...PROGRAMS].map(([v, t]) => `<option value="${v}" ${v === (x.program || '') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
   <label>Khối<select id="grade">${['', ...GRADES].map(v => `<option value="${v}" ${v === (x.grade || '') ? 'selected' : ''}>${v ? 'Khối ' + v : 'Chưa chọn'}</option>`).join('')}</select></label>`;
 
-// Cặp rồng vàng uốn đứng, quay đầu vào nhau (SVG tự vẽ, thân uốn lượn nhờ hoạt ảnh)
+// Hai rồng vàng chạy từ hai bên vào, gặp nhau ở giữa rồi cùng bay thẳng lên trời (SVG tự vẽ)
 function dragonPair() {
-  const wave = `<animate attributeName="d" dur="3s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1" keyTimes="0;.5;1" values="M170 36 C120 70 110 120 150 160 C195 205 170 260 110 275 C75 284 45 280 42 262;M170 36 C128 76 104 118 150 160 C190 208 176 254 110 275 C72 288 50 274 42 262;M170 36 C120 70 110 120 150 160 C195 205 170 260 110 275 C75 284 45 280 42 262"/>`;
-  // Thân thon dần từ đuôi đến bụng: vẽ từng đoạn của đường cong với bề dày khác nhau
-  const seg = (from, to, w, stroke, extra = '') => `<path d="M170 36 C120 70 110 120 150 160 C195 205 170 260 110 275 C75 284 45 280 42 262" pathLength="100" fill="none" stroke="${stroke}" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${to - from} ${100 - to + from}" stroke-dashoffset="${-from}" ${extra}>${wave}</path>`;
-  const layer = (grow, stroke, extra) => seg(0, 34, 10 + grow, stroke, extra) + seg(24, 60, 18 + grow, stroke, extra) + seg(50, 100, 28 + grow, stroke, extra);
-  const claw = (x, y, r) => `<g transform="translate(${x} ${y}) rotate(${r})" stroke="#92400e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M0 0 q10 -4 24 2" fill="none" stroke-width="7"/><path d="M0 0 q10 -4 24 2" fill="none" stroke="url(#gold)" stroke-width="4"/><g fill="#fffbeb"><path d="M22 2 q8 -6 14 -4 q-4 4 -8 8z"/><path d="M22 2 q9 1 14 6 q-6 1 -10 -2z"/><path d="M20 0 q6 -10 12 -10 q-2 6 -6 11z"/></g></g>`;
-  const one = flip => `<svg class="dr" viewBox="-20 -10 250 350" xmlns="http://www.w3.org/2000/svg" ${flip ? 'style="transform:scaleX(-1)"' : ''}><g class="drb" style="animation-delay:${flip ? '-1.6s' : '0s'}">
-    <g class="flame"><path d="M172 40 C150 20 160 4 166 -8 C170 6 178 8 176 -6 C186 8 190 26 180 38 C190 30 196 18 194 8 C206 28 194 46 172 40z" fill="url(#fire)" stroke="#b45309" stroke-width="1.6"/><path d="M172 38 C160 30 156 18 162 8 C166 18 170 20 172 14 C178 22 180 30 172 38z" fill="#fef08a"/></g>
-    ${layer(10, '#92400e')}${layer(0, 'url(#gold)')}
-    <path d="M170 36 C120 70 110 120 150 160 C195 205 170 260 110 275 C75 284 45 280 42 262" pathLength="100" fill="none" stroke="#fffbeb" stroke-width="5" stroke-linecap="round" stroke-dasharray="46 54" stroke-dashoffset="-48" opacity=".65" transform="translate(-5 -7)">${wave}</path>
-    ${claw(156, 152, -20)}${claw(112, 288, 80)}${claw(168, 236, 25)}
-    <g transform="translate(42 262) rotate(-28) scale(.95)"><g class="head">
-      <path d="M-8 -14 q-18 -28 -50 -22 q14 8 4 20 q-18 -6 -32 6 q22 14 48 8 q16 6 30 -12z" fill="url(#fire)" stroke="#b45309" stroke-width="2"/>
-      <path d="M2 -20 C0 -42 -14 -52 -30 -58 C-12 -48 -8 -36 14 -24z" fill="#fef3c7" stroke="#92400e" stroke-width="2"/>
+  const wave = `<animate attributeName="d" dur="1.6s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1" keyTimes="0;.5;1" values="M20 150 C60 85 105 85 145 140 S225 195 270 135 S345 65 396 92;M20 148 C60 112 105 68 145 130 S225 172 270 146 S345 92 396 92;M20 150 C60 85 105 85 145 140 S225 195 270 135 S345 65 396 92"/>`;
+  // Thân thon dần: vẽ từng đoạn của đường cong với bề dày khác nhau (đuôi nhỏ, bụng to, cổ vừa)
+  const seg = (a, b, w, stroke, extra = '') => `<path d="M20 150 C60 85 105 85 145 140 S225 195 270 135 S345 65 396 92" pathLength="100" fill="none" stroke="${stroke}" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${b - a} ${100 - b + a}" stroke-dashoffset="${-a}" ${extra}>${wave}</path>`;
+  const layer = (g, stroke, extra) => seg(0, 28, 12 + g, stroke, extra) + seg(18, 52, 24 + g, stroke, extra) + seg(42, 84, 38 + g, stroke, extra) + seg(74, 100, 28 + g, stroke, extra);
+  const leg = (x, y, d) => `<g transform="translate(${x} ${y})"><g class="leg" style="animation-delay:${d}s">
+      <path d="M0 0 C9 14 -8 26 -2 42" fill="none" stroke="#92400e" stroke-width="16" stroke-linecap="round"/><path d="M0 0 C9 14 -8 26 -2 42" fill="none" stroke="url(#gold)" stroke-width="10" stroke-linecap="round"/>
+      <g fill="none" stroke-linecap="round"><path d="M-2 42 l-11 8 M-2 42 l-1 12 M-2 42 l10 7" stroke="#92400e" stroke-width="6"/><path d="M-2 42 l-11 8 M-2 42 l-1 12 M-2 42 l10 7" stroke="#fffbeb" stroke-width="2.6"/></g></g></g>`;
+  const one = side => `<div class="run ${side}"><div class="gal"><svg class="dr" viewBox="-20 0 620 250" xmlns="http://www.w3.org/2000/svg">
+    <g transform="translate(20 150) rotate(-105)"><g class="flame"><path d="M0 0 C-22 -20 -12 -36 -6 -50 C-2 -34 6 -32 4 -48 C14 -32 18 -14 8 -2 C18 -10 26 -22 24 -34 C38 -12 22 8 0 0z" fill="url(#fire)" stroke="#b45309" stroke-width="2"/><path d="M0 -2 C-10 -14 -6 -24 0 -32 C6 -20 10 -12 0 -2z" fill="#fef08a"/></g></g>
+    ${leg(128, 142, 0)}${leg(160, 140, .3)}
+    ${layer(12, '#f59e0b', 'opacity=".95" stroke-dasharray="0.7 2.4" stroke-dashoffset="0"')}
+    ${layer(8, '#92400e')}${layer(0, 'url(#gold)')}
+    <path d="M20 150 C60 85 105 85 145 140 S225 195 270 135 S345 65 396 92" pathLength="100" fill="none" stroke="#fffbeb" stroke-width="5" stroke-linecap="round" stroke-dasharray="50 50" stroke-dashoffset="-30" opacity=".6" transform="translate(-3 -9)">${wave}</path>
+    ${leg(252, 136, .3)}${leg(286, 134, 0)}
+    <g transform="translate(396 92) rotate(-8) scale(1.25)"><g class="head">
+      <path d="M-8 -14 q-18 -30 -52 -24 q14 8 4 20 q-20 -6 -34 6 q24 16 50 8 q16 6 32 -12z" fill="url(#fire)" stroke="#b45309" stroke-width="2"/>
+      <path d="M2 -20 C0 -44 -14 -54 -32 -60 C-12 -50 -8 -38 14 -24z" fill="#fef3c7" stroke="#92400e" stroke-width="2"/>
       <path d="M-14 -16 C8 -30 40 -26 60 -10 C70 -4 68 8 56 10 L42 10 C46 24 30 30 12 24 C-6 18 -16 6 -14 -16z" fill="url(#gold)" stroke="#92400e" stroke-width="2.5" stroke-linejoin="round"/>
       <path d="M14 24 C34 34 56 26 58 12 L42 10 C40 20 28 24 14 24z" fill="#b91c1c" stroke="#92400e" stroke-width="2"/><path d="M44 10l3 8 3-8zM52 10l3 7 2-7z" fill="#fff"/><circle cx="58" cy="-2" r="2" fill="#92400e"/>
       <path d="M10 -14 q10 -8 22 -2" stroke="#92400e" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="24" cy="-6" r="5" fill="#fff" stroke="#92400e" stroke-width="1.5"/><circle cx="25.5" cy="-6" r="2.6" fill="#7f1d1d"/>
-      <g class="whisk" fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round"><path d="M56 8 C80 24 100 10 112 30"/><path d="M54 -4 C80 -10 96 -30 116 -24"/></g>
-    </g></g></g></svg>`;
+      <g class="whisk" fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round"><path d="M56 8 C80 26 100 10 118 32"/><path d="M54 -4 C80 -10 98 -32 122 -26"/></g>
+    </g></g>
+    <g class="pearl" transform="translate(555 50)"><circle r="30" fill="url(#glow)"/><circle r="13" fill="url(#pearl)" stroke="#fde047" stroke-width="2"/></g>
+  </svg></div></div>`;
   return `<div class="dragons" aria-hidden="true"><svg width="0" height="0"><defs>
     <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff7c2"/><stop offset=".45" stop-color="#fbbf24"/><stop offset="1" stop-color="#d97706"/></linearGradient>
-    <linearGradient id="fire" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fde047"/><stop offset="1" stop-color="#ef4444"/></linearGradient></defs></svg>${one(false)}${one(true)}</div>`;
+    <linearGradient id="fire" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fde047"/><stop offset="1" stop-color="#ef4444"/></linearGradient>
+    <radialGradient id="pearl" cx=".35" cy=".3"><stop offset="0" stop-color="#fff"/><stop offset=".5" stop-color="#bae6fd"/><stop offset="1" stop-color="#38bdf8"/></radialGradient>
+    <radialGradient id="glow"><stop offset="0" stop-color="#fde047" stop-opacity=".75"/><stop offset="1" stop-color="#fde047" stop-opacity="0"/></radialGradient></defs></svg>${one('l')}${one('r')}</div>`;
 }
