@@ -9,7 +9,10 @@ const norm = s => String(s || '').normalize('NFC').trim().replace(/\s+/g, ' ').t
 const password = () => process.env.ADMIN_PASSWORD || '';
 const sign = s => createHmac('sha256', password()).update(s).digest('hex');
 const same = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-const examOpen = e => e.open && (!e.opensAt || Date.now() >= e.opensAt) && (!e.closesAt || Date.now() <= e.closesAt);
+const examOpen = e => e.open && (e.mode === 'exam' || !e.opensAt || Date.now() >= e.opensAt) && (!e.closesAt || Date.now() <= e.closesAt);
+// Đề kiểm tra đã mở nhưng chưa tới giờ: học sinh ngồi phòng chờ. hold = chờ giáo viên bấm bắt đầu
+const waiting = e => e.mode === 'exam' && (e.opensAt ? Date.now() < e.opensAt : !!e.hold);
+const waitInfo = e => ({ waiting: waiting(e), opensAt: e.opensAt || 0, serverNow: Date.now() });
 
 function checkAdmin(token) {
   const [exp, mac] = String(token || '').split('.');
@@ -142,6 +145,22 @@ async function readLeft(lesson, k, opening) {
 }
 
 const student = {
+  async signin({ name, cls, code }) {
+    const known = Object.keys(await allH('classes'));
+    // Đã có danh sách lớp thì phải đúng lớp, đúng họ tên
+    const who = await identify({ classes: [], mode: known.length ? 'exam' : 'practice' }, { name, cls, code });
+    return { name: who.name, cls: who.cls, code: who.code };
+  },
+
+  // Học sinh trong phòng chờ hỏi định kỳ xem đã được làm bài chưa
+  async ready({ ticket }) {
+    const t = unseal(ticket);
+    const exam = await cached('exam:' + t.id, () => getH('exams', t.id));
+    need(exam && examOpen(exam), 'Đề thi đã đóng.');
+    if (waiting(exam)) await setH('wait:' + t.id, t.who.sKey, { name: t.who.name, cls: t.who.cls, at: Date.now() });
+    return waitInfo(exam);
+  },
+
   home() { return cached('home', () => student.freshHome()); },
 
   async freshHome() {
@@ -153,7 +172,7 @@ const student = {
     return { lessons, classes: Object.keys(classes).sort((a, b) => a.localeCompare(b, 'vi', { numeric: true })),
       exams: [...Object.values(exams).filter(examOpen), ...closed].sort((a, b) => b.createdAt - a.createdAt).map(e => ({
         id: e.id, title: e.title, subject: e.subject, mode: e.mode, duration: e.duration,
-        classes: e.classes, ...groupOf(e), monitor: e.monitor, allowPhone: e.allowPhone !== false, maxViolations: maxVio(e), count: total(e), closed: !examOpen(e) })) };
+        classes: e.classes, ...groupOf(e), monitor: e.monitor, allowPhone: e.allowPhone !== false, maxViolations: maxVio(e), count: total(e), closed: !examOpen(e), waiting: examOpen(e) && waiting(e), opensAt: e.opensAt || 0 })) };
   },
 
   async lesson({ id, name, cls, code }) {
@@ -214,6 +233,11 @@ const student = {
     const practice = exam.mode === 'practice';
     const onPhone = !!phone || ctx.phone;
     need(!onPhone || !exam.monitor || exam.allowPhone !== false, 'Đề này chỉ cho thi trên máy tính.');
+    // Chưa tới giờ: vào phòng chờ (em đang có bài làm dở thì làm tiếp)
+    if (waiting(exam) && !Object.values(await allH('att:' + exam.id)).some(a => a.sKey === who.sKey)) {
+      await setH('wait:' + exam.id, who.sKey, { name, cls, at: Date.now() });
+      return { ...waitInfo(exam), ticket: seal({ id: exam.id, who, until: Date.now() + 12 * 3600000 }) };
+    }
     device = ctx.device || String(device || '').slice(0, 64);
     need(device, 'Không nhận diện được máy.');
     await track(who, practice ? 'luyen' : 'kiem');
@@ -294,7 +318,7 @@ function session(exam, att) {
     images: exam.images, questions: publicQuestions(exam, att.layout) }));
 }
 
-const clearExam = id => redis('DEL', 'att:' + id, 'res:' + id, 'ans:' + id, 'vio:' + id, 'stu:' + id);
+const clearExam = id => redis('DEL', 'wait:' + id, 'att:' + id, 'res:' + id, 'ans:' + id, 'vio:' + id, 'stu:' + id);
 
 const admin = {
   async visits() { return { counts: await allH('visits'), seen: await allH('seen') }; },
@@ -325,7 +349,7 @@ const admin = {
   async deleteLesson({ id }) { await redis('HDEL', 'lessons', String(id)); await redis('DEL', 'lesson:' + id, 'read:' + id); return {}; },
   async overview() {
     const exams = Object.values(await allH('exams')).sort((a, b) => b.createdAt - a.createdAt);
-    return { classes: await allH('classes'), exams: exams.map(({ questions, images, ...e }) => ({ ...e, count: questions.length })) };
+    return { classes: await allH('classes'), exams: exams.map(({ questions, images, ...e }) => ({ ...e, count: questions.length, waiting: e.open && waiting(e) })) };
   },
   async getExam({ id }) { return { exam: await getH('exams', id) }; },
   async saveClass({ cls, students }) {
@@ -358,6 +382,10 @@ const admin = {
       points: { mc: num(e.points?.mc, .25), tf: num(e.points?.tf, 1), sa: num(e.points?.sa, .25) },
       questions: e.questions, images: e.images || {} };
     need(total(out), 'Số câu mỗi phần đang bằng 0 hết. Hãy nhập lại.');
+    // Vừa mở đề kiểm tra: chờ đến giờ hoặc chờ giáo viên bấm bắt đầu
+    out.hold = out.open && !old?.open ? out.mode === 'exam' : !!old?.hold;
+    // Đóng giờ hẹn cũ đã qua để lần mở mới vẫn có phòng chờ
+    if (out.open && !old?.open && out.opensAt && out.opensAt < Date.now() - 12 * 3600000) out.opensAt = 0;
     // Đổi nội dung đề khi đã có bài làm sẽ làm sai việc chấm
     if (old && JSON.stringify(old.questions) !== JSON.stringify(out.questions))
       need(!Object.keys(await allH('att:' + old.id)).length, 'Đề đã có bài làm, không sửa được câu hỏi. Hãy tạo đề mới hoặc xoá kết quả.');
@@ -366,8 +394,18 @@ const admin = {
   },
   async toggle({ id }) {
     const e = await getH('exams', id); need(e, 'Không có đề.');
-    e.open = !e.open; if (e.open) e.closesAt = 0;
+    e.open = !e.open;
+    if (e.open) {
+      e.closesAt = 0; e.hold = e.mode === 'exam';
+      if (e.opensAt <= Date.now()) e.opensAt = 0;
+      await redis('DEL', 'wait:' + id);
+    }
     await setH('exams', id, e); return {};
+  },
+  async startNow({ id }) {
+    const e = await getH('exams', id); need(e && e.open, 'Hãy mở đề trước.');
+    e.hold = false; if (e.opensAt > Date.now()) e.opensAt = 0;
+    await setH('exams', id, e); await redis('DEL', 'wait:' + id); return {};
   },
   async deleteExam({ id }) { await redis('HDEL', 'exams', id); await clearExam(id); return {}; },
   async clearResults({ id }) { await clearExam(id); return {}; },
@@ -377,7 +415,8 @@ const admin = {
     // Thu bài đã hết giờ của học sinh đã tắt trang
     for (const a of Object.values(att))
       if (!res[a.id] && expired(a)) res[a.id] = await finish(exam, a);
-    return { rows: Object.values(att).map(a => ({ reason: res[a.id]?.reason || '', phone: !!a.phone, id: a.id, name: a.name, cls: a.cls, code: a.code, device: a.device.slice(0, 8),
+    const queue = Object.entries(await allH('wait:' + id)).filter(([k, w]) => Date.now() - w.at < 40000 && !Object.values(att).some(a => a.sKey === k)).map(([, w]) => ({ name: w.name, cls: w.cls }));
+    return { waiting: waiting(exam), opensAt: exam.opensAt || 0, queue, rows: Object.values(att).map(a => ({ reason: res[a.id]?.reason || '', phone: !!a.phone, id: a.id, name: a.name, cls: a.cls, code: a.code, device: a.device.slice(0, 8),
       startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, edited: !!res[a.id]?.edited, violations: vio[a.id] || 0,
       answered: (ans[a.id] || []).filter(x => x !== null && x !== '').length, total: a.layout.length })) };
   },
@@ -445,7 +484,7 @@ export default async function handler(req, res) {
     else { need(Object.hasOwn(admin, action), 'Yêu cầu không hợp lệ.'); checkAdmin(body.token); fn = admin[action]; }
     const out = await fn(body, ctx);
     // Giáo viên vừa thay đổi dữ liệu thì bỏ bản nhớ tạm
-    if (Object.hasOwn(admin, action) && /^(save|delete|toggle)/.test(action)) cache.clear();
+    if (Object.hasOwn(admin, action) && /^(save|delete|toggle|startNow)/.test(action)) cache.clear();
     res.status(200).json(out);
   } catch (e) {
     if (!e.code) console.error(e);

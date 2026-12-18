@@ -6,7 +6,10 @@ async function call(action, data = {}, cookie = '') {
   let code, out;
   const res = { setHeader() {}, status(c) { code = c; return this; }, json(o) { out = o; } };
   await handler({ method: 'POST', headers: { cookie }, body: { action, ...data } }, res);
-  return { code, ...out };
+  const r = { code, ...out };
+  // Các kiểm tra cũ: mở đề xong cho bắt đầu luôn
+  if (action === 'saveExam' && data.exam.open && !data.hold && code === 200) await call('startNow', { token: data.token, id: r.id });
+  return r;
 }
 const p = parseExam(`Câu 1. Chọn
 A. một *B. hai C. ba D. bốn
@@ -177,3 +180,24 @@ const moi = await call('saveLesson', { token: t6, lesson: { title: 'Mới', text
 const g = (await call('getLesson', { token: t6, id: moi.id })).lesson;
 assert.equal(g.text, ''); assert.equal(g.quiz[0].ans, 1); assert.equal(g.points.mc, 7);
 console.log('KIỂM TRA TỰ TÁCH CÂU HỎI ĐẠT');
+
+// Đăng nhập một lần và phòng chờ
+const { token: t7 } = await call('login', { password: 'matkhauthu1' });
+assert.equal((await call('signin', { name: 'nguyễn văn an', cls: '12a1' })).name, 'Nguyễn Văn An');
+assert.equal((await call('signin', { name: 'An', cls: '99Z' })).code, 400);
+const pc = await call('saveExam', { token: t7, hold: true, exam: { title: 'PC', open: true, questions: p.questions } });
+const who = { examId: pc.id, name: 'Nguyễn Văn An', cls: '12A1', device: 'device-wait1' };
+const w = await call('start', who);
+assert.equal(w.waiting, true); assert.equal(w.questions, undefined);
+assert.equal((await call('results', { token: t7, id: pc.id })).queue.length, 1);
+assert.equal((await call('ready', { ticket: w.ticket })).waiting, true);
+assert.equal((await call('startNow', { id: pc.id })).code, 401);
+await call('startNow', { token: t7, id: pc.id });
+assert.equal((await call('ready', { ticket: w.ticket })).waiting, false);
+assert.ok((await call('start', who)).questions);
+const hen = await call('saveExam', { token: t7, hold: true, exam: { title: 'H', open: true, opensAt: Date.now() + 60000, questions: p.questions } });
+assert.equal((await call('start', { ...who, examId: hen.id })).waiting, true);
+const c0 = Date.now; Date.now = () => c0() + 61000;
+assert.ok((await call('start', { ...who, examId: hen.id })).questions, 'đến giờ tự mở');
+Date.now = c0;
+console.log('KIỂM TRA ĐĂNG NHẬP VÀ PHÒNG CHỜ ĐẠT');

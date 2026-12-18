@@ -3,15 +3,22 @@ const app = $('#app');
 let device = store.get('device') || (crypto.randomUUID ? crypto.randomUUID() : 'd' + Date.now() + Math.random().toString(36).slice(2));
 store.set('device', device);
 
-const me = { name: '', cls: '', code: '' }; // giữ họ tên, lớp khi quay về trang chủ (không lưu lại trên máy)
+// Đăng nhập một lần: cookie phiên, tự mất khi thoát trình duyệt
+const me = { name: '', cls: '', code: '' };
+try { Object.assign(me, JSON.parse(decodeURIComponent(/(?:^|; )hs=([^;]*)/.exec(document.cookie)[1]))); } catch {}
+const saveMe = () => document.cookie = 'hs=' + encodeURIComponent(JSON.stringify(me)) + '; path=/; SameSite=Lax';
+function logout() {
+  document.cookie = 'hs=; path=/; Max-Age=0'; store.set('current', null); location.reload();
+}
+let queueTimer;
 const opened = new Set(); // các mục ôn tập đang mở
 
 async function home() {
-  stopReading(); cleanup();
+  clearTimeout(queueTimer); stopReading(); cleanup();
   const h = await api('home');
   const list = m => h.exams.filter(e => e.mode === m).map(e => `
     <div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}${e.maxViolations ? ` · Rời màn hình ${e.maxViolations} lần sẽ bị thu bài` : ''}</div>
-    <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}" data-phone="${e.allowPhone ? 1 : ''}" data-closed="${e.closed ? 1 : ''}">${e.closed ? 'Xem điểm và đáp án' : m === 'exam' ? 'Vào thi / Xem kết quả' : 'Luyện tập'}</button></div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>';
+    <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}" data-phone="${e.allowPhone ? 1 : ''}" data-closed="${e.closed ? 1 : ''}">${e.closed ? 'Xem điểm và đáp án' : e.waiting ? 'Vào phòng chờ' : m === 'exam' ? 'Vào thi / Xem kết quả' : 'Luyện tập'}</button>${e.waiting ? `<div class="muted">⏳ ${e.opensAt ? 'Bắt đầu lúc ' + new Date(e.opensAt).toLocaleString('vi') : 'Chờ giáo viên cho bắt đầu'}</div>` : ''}</div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>';
   const lessonCard = l => `<div class="card item"><b>${esc(l.title)}</b><div class="muted">${esc([l.subject, l.classes.length ? 'Lớp ' + l.classes.join(', ') : ''].filter(Boolean).join(' · '))}</div>
     ${l.count ? `<div class="muted">📝 ${l.count} câu luyện tập${l.readMinutes ? ` · đọc lý thuyết ${l.readMinutes} phút để mở` : ''}</div>` : ''}<button data-lesson="${l.id}">Xem bài</button></div>`;
   const practice = h.exams.filter(e => e.mode === 'practice');
@@ -29,15 +36,26 @@ async function home() {
   app.innerHTML = `<div class="hero"><a class="teacher" href="/admin.html">Giáo viên</a>
       <img src="/logo.svg" alt="Logo"><h1>Thi trắc nghiệm online</h1>
       <div class="marquee"><span>Trang web cá nhân chỉ phục vụ cho việc học tập ở lớp.</span></div></div>
-    <div class="card who"><div class="grid">
+    ${me.name ? `<div class="card who">👋 Xin chào <b>${esc(me.name)}</b> — Lớp <b>${esc(me.cls)}</b> <button class="alt" id="out">Đăng xuất</button><p class="err" id="err"></p></div>`
+      : `<form class="card who" id="signin"><h3>Đăng nhập một lần để thi và ôn tập</h3><div class="grid">
       <label>Họ và tên<input id="name" autocomplete="off" placeholder="Nguyễn Văn An"></label>
       <label>Lớp<input id="cls" list="cl" placeholder="12A1"><datalist id="cl">${h.classes.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label></div>
-      <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><p class="err" id="err"></p></div>
+      <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><button>Đăng nhập</button><p class="err" id="err"></p></form>`}
     <div class="columns">
       <section class="side exam"><h2>📝 Thi, kiểm tra</h2>${list('exam')}</section>
-      <section class="side practice"><h2>📚 Ôn tập</h2><p class="muted">Nhập họ tên và lớp ở trên trước khi mở bài.</p>${groups}</section></div>`;
-  for (const k of Object.keys(me)) { const i = $('#' + k); i.value = me[k]; i.oninput = () => me[k] = i.value; }
-  if (me.code) $('#codeBox').classList.remove('hide');
+      <section class="side practice"><h2>📚 Ôn tập</h2>${groups}</section></div>`;
+  if (me.name) $('#out').onclick = logout;
+  else $('#signin').onsubmit = async e => {
+    e.preventDefault();
+    const err = $('#err'); err.textContent = '';
+    try {
+      Object.assign(me, await api('signin', { name: $('#name').value, cls: $('#cls').value, code: $('#code').value }));
+      saveMe(); await home();
+    } catch (x) {
+      if (x.message === 'NEED_CODE') { $('#codeBox').classList.remove('hide'); err.textContent = 'Em nhập thêm mã học sinh rồi bấm lại.'; }
+      else err.textContent = x.message;
+    }
+  };
   app.querySelectorAll('details').forEach(d => d.ontoggle = () => d.open ? opened.add(d.dataset.key) : opened.delete(d.dataset.key));
   app.querySelectorAll('button[data-lesson]').forEach(b => b.onclick = () => openLesson(b.dataset.lesson));
   app.querySelectorAll('button[data-id]').forEach(b => b.onclick = () => start(b));
@@ -46,12 +64,9 @@ async function home() {
 async function openLesson(id) {
   const err = $('#err'); err.textContent = '';
   const fail = m => { err.textContent = m; err.scrollIntoView({ block: 'center' }); };
-  if (!me.name.trim() || !me.cls.trim()) return fail('Em hãy nhập họ tên và lớp để xem bài.');
+  if (!me.name) return fail('Em hãy đăng nhập để xem bài.');
   try { showLesson(await api('lesson', { id, ...me })); }
-  catch (e) {
-    if (e.message !== 'NEED_CODE') return fail(e.message);
-    $('#codeBox').classList.remove('hide'); fail('Em nhập thêm mã học sinh rồi bấm lại.');
-  }
+  catch (e) { fail(e.message); }
 }
 
 let reading;
@@ -129,8 +144,8 @@ let notTaken = '';
 async function start(btn) {
   const err = $('#err'); err.textContent = ''; btn.disabled = true;
   try {
-    if (!$('#name').value.trim() || !$('#cls').value.trim()) throw new Error('Em hãy nhập họ tên và lớp.');
-    const who = { examId: btn.dataset.id, name: $('#name').value, cls: $('#cls').value, code: $('#code').value };
+    if (!me.name) throw new Error('Em hãy đăng nhập trước.');
+    const who = { examId: btn.dataset.id, ...me };
     // Hỏi máy chủ trước: em đã nộp bài thì chỉ xem kết quả, không cần chia sẻ màn hình
     if (notTaken !== JSON.stringify(who)) {
       const old = await api('lookup', who);
@@ -140,13 +155,47 @@ async function start(btn) {
     }
     if (btn.dataset.mon && isPhone && !btn.dataset.phone) throw new Error('Đề này chỉ cho thi trên máy tính.');
     if (btn.dataset.mon && !isPhone) { stream = await askScreen(); document.documentElement.requestFullscreen?.().catch(() => {}); }
-    open_(await api('start', { ...who, device, phone: isPhone }));
+    const req = { ...who, device, phone: isPhone }, data = await api('start', req);
+    if (data.waiting) waitRoom(data, req, btn.closest('.item').querySelector('b').textContent); else open_(data);
   } catch (e) {
     stopStream();
-    if (e.message === 'NEED_CODE') { $('#codeBox').classList.remove('hide'); err.textContent = 'Em nhập thêm mã học sinh rồi bấm lại.'; }
-    else err.textContent = e.message;
+    err.textContent = e.message;
     err.scrollIntoView({ block: 'center' });
   } finally { btn.disabled = false; }
+}
+
+// Phòng chờ: tự vào làm bài khi đến giờ hoặc khi giáo viên bấm bắt đầu
+function waitRoom(d, req, title) {
+  clearTimeout(queueTimer);
+  document.body.classList.remove('home');
+  app.innerHTML = `<div class="card" style="text-align:center"><h2>⏳ Phòng chờ</h2><h3>${esc(title)}</h3><p>${esc(me.name)} — ${esc(me.cls)}</p>
+    <div class="score" id="count"></div><p class="muted">Em giữ nguyên trang này. Bài sẽ tự mở, không cần bấm gì thêm.</p><button class="alt" id="leave">Rời phòng chờ</button><p class="err" id="err"></p></div>`;
+  let info = d, offset = d.serverNow - Date.now(), next = Date.now() + 10000, done = false;
+  const quit = () => { done = true; clearTimeout(queueTimer); stopStream(); if (document.fullscreenElement) document.exitFullscreen(); home(); };
+  $('#leave').onclick = quit;
+  if (stream) stream.getVideoTracks()[0].onended = () => { stream = null; quit(); };
+  const enter = async () => {
+    try {
+      const data = await api('start', req);
+      if (data.waiting) { info = data; return tick(); }
+      done = true; open_(data);
+    } catch (e) { if ($('#err')) $('#err').textContent = e.message; queueTimer = setTimeout(enter, 5000); }
+  };
+  const tick = async () => {
+    if (done) return;
+    const left = info.opensAt ? Math.max(0, Math.ceil((info.opensAt - Date.now() - offset) / 1000)) : null;
+    $('#count').textContent = left === null ? 'Chờ giáo viên' : [Math.floor(left / 3600), Math.floor(left / 60) % 60, left % 60].map(n => String(n).padStart(2, '0')).join(':');
+    if (left === 0) return void (queueTimer = setTimeout(enter, Math.random() * 3000)); // giãn các máy vào cùng lúc
+    if (Date.now() >= next) {
+      next = Date.now() + 10000;
+      try {
+        info = await api('ready', { ticket: d.ticket }); offset = info.serverNow - Date.now(); $('#err').textContent = '';
+        if (!info.waiting) return void (queueTimer = setTimeout(enter, Math.random() * 3000));
+      } catch (e) { $('#err').textContent = e.message; }
+    }
+    if (!done) queueTimer = setTimeout(tick, 1000);
+  };
+  tick();
 }
 
 const ids = () => ({ examId: S.examId, attemptId: S.attemptId, key: S.key });
@@ -273,6 +322,8 @@ function showResult(r) {
       try {
         const d = await api('resume', cur);
         S = { ...cur, ...d };
+        // Đã thoát trình duyệt thì không hiện lại kết quả của lần đăng nhập trước
+        if (d.result && !me.name) { S = null; store.set('current', null); return await home(); }
         if (d.result) { $('#adminLink').classList.add('hide'); return showResult(d.result); }
         return open_(d);
       } catch (e) { if (e.status !== 404) throw e; store.set('current', null); }

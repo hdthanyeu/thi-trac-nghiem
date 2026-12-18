@@ -31,13 +31,14 @@ async function load() {
 async function home() {
   await load();
   app.innerHTML = '<button id="new">+ Tạo đề mới</button>' + data.exams.map(e => `<div class="card"><b>${esc(e.title)}</b>
-    <div class="muted">${e.mode === 'exam' ? 'Kiểm tra' : 'Ôn tập · ' + esc(groupName(e))} · ${esc(e.subject)} · ${e.count} câu · ${e.open ? '🟢 Đang mở' : '⚪ Đang đóng'}</div>
-    <div data-id="${e.id}"><button data-a="toggle">${e.open ? 'Đóng đề' : 'Mở đề'}</button><button data-a="results" class="alt">Kết quả & giám sát</button>
+    <div class="muted">${e.mode === 'exam' ? 'Kiểm tra' : 'Ôn tập · ' + esc(groupName(e))} · ${esc(e.subject)} · ${e.count} câu · ${e.waiting ? '⏳ Phòng chờ' + (e.opensAt ? ', tự bắt đầu lúc ' + when(e.opensAt) : '') : e.open ? '🟢 Đang mở' : '⚪ Đang đóng'}</div>
+    <div data-id="${e.id}"><button data-a="toggle">${e.open ? 'Đóng đề' : 'Mở đề'}</button>${e.waiting ? '<button data-a="go" class="red">▶ Bắt đầu thi ngay</button>' : ''}<button data-a="results" class="alt">Kết quả & giám sát</button>
     <button data-a="edit" class="alt">Sửa</button><button data-a="del" class="red">Xoá</button></div></div>`).join('');
   $('#new').onclick = () => edit();
   app.querySelectorAll('[data-a]').forEach(b => b.onclick = guard(async () => {
     const id = b.parentElement.dataset.id, a = b.dataset.a;
     if (a === 'toggle') { await call('toggle', { id }); await home(); }
+    if (a === 'go' && confirm('Cho học sinh trong phòng chờ bắt đầu làm bài ngay?')) { await call('startNow', { id }); await home(); }
     if (a === 'results') await results(id);
     if (a === 'edit') edit((await call('getExam', { id })).exam);
     if (a === 'del' && confirm('Xoá đề và toàn bộ kết quả?')) { await call('deleteExam', { id }); await home(); }
@@ -142,7 +143,7 @@ function edit(e) {
     ${[['mc', 'I'], ['tf', 'II'], ['sa', 'III']].map(([t, r]) => `<label>Số câu Phần ${r}<input type="number" min="0" step="1" id="n${t}" value="${pick[t] ?? ''}" placeholder="Tất cả"></label>`).join('')}
     <label>Rời màn hình mấy lần thì tự thu bài (0 = không thu)<input type="number" min="0" step="1" id="maxVio" value="${x.maxViolations ?? 2}"></label></div>
     <p><b>Lớp được thi</b> (không chọn = tất cả)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
-    <div class="grid">${chk('shuffleQ', x.shuffleQ, 'Đảo thứ tự câu')}${chk('shuffleA', x.shuffleA, 'Đảo phương án và ý a, b, c, d')}${chk('monitor', x.monitor, 'Giám sát màn hình')}${chk('open', x.open, 'Mở đề ngay')}${chk('allowPhone', x.allowPhone !== false, 'Cho phép thi trên điện thoại (chỉ ghi số lần rời màn hình)')}</div></div>
+    <div class="grid">${chk('shuffleQ', x.shuffleQ, 'Đảo thứ tự câu')}${chk('shuffleA', x.shuffleA, 'Đảo phương án và ý a, b, c, d')}${chk('monitor', x.monitor, 'Giám sát màn hình')}${chk('open', x.open, 'Mở đề (kiểm tra: học sinh vào phòng chờ đến giờ)')}${chk('allowPhone', x.allowPhone !== false, 'Cho phép thi trên điện thoại (chỉ ghi số lần rời màn hình)')}</div></div>
     <div class="card"><h3>Nội dung đề</h3><p class="muted">Tải file Word (.docx) hoặc dán văn bản. Đáp án đúng: gạch chân chữ cái A/B/C/D trong Word, hoặc thêm dấu * phía trước, hoặc dòng "Đáp án: B". Công thức gõ dạng $...$ (LaTeX); công thức Equation của Word cần đổi sang LaTeX hoặc chụp thành ảnh.</p>
     <input type="file" id="file" accept=".docx,.txt"><textarea id="text" placeholder="${esc(SAMPLE)}">${e ? esc(toText(e)) : ''}</textarea>
     <button class="alt" id="prev">Xem trước</button><button id="save">Lưu đề</button><button class="alt" id="sample">Chèn đề mẫu</button><div id="preview"></div></div>`;
@@ -225,7 +226,7 @@ async function classes() {
 async function results(id) {
   clearInterval(poll);
   const exam = data.exams.find(e => e.id === id);
-  app.innerHTML = `<div class="card"><h2>${esc(exam.title)}</h2><button id="ref">Làm mới</button><button id="pdfAll">Lưu PDF các bài đã nộp</button><button class="alt" id="exp">Xuất Excel</button><button class="red" id="clr">Xoá toàn bộ kết quả</button><p class="muted" id="sum"></p><div id="tbl"></div></div>
+  app.innerHTML = `<div class="card"><h2>${esc(exam.title)}</h2><button id="ref">Làm mới</button><button id="pdfAll">Lưu PDF các bài đã nộp</button><button class="alt" id="exp">Xuất Excel</button><button class="red" id="clr">Xoá toàn bộ kết quả</button><div id="queue"></div><p class="muted" id="sum"></p><div id="tbl"></div></div>
     <div class="card ${exam.monitor ? '' : 'hide'}"><h3>Màn hình đang thi (ảnh mới sau khoảng 45 giây)</h3><p><button class="alt" id="pgPrev">← Trang trước</button> <b id="pgInfo"></b> <button class="alt" id="pgNext">Trang sau →</button></p><div class="shots" id="shots"></div></div>`;
   let rows = [], busy = false, page = 0;
   const turn = d => guard(async () => { page += d; await refresh(); });
@@ -233,7 +234,12 @@ async function results(id) {
     if (busy || !$('#tbl')) return;
     busy = true;
     try {
-      rows = (await call('results', { id })).rows.sort((a, b) => a.cls.localeCompare(b.cls) || a.name.localeCompare(b.name, 'vi'));
+      const got = await call('results', { id });
+      const q = $('#queue');
+      q.innerHTML = got.waiting ? `<p><b>⏳ Phòng chờ: ${got.queue.length} em</b> ${got.opensAt ? '· tự bắt đầu lúc ' + when(got.opensAt) : ''} <button class="red" id="go">▶ Bắt đầu thi ngay</button></p><p class="muted">${got.queue.map(w => esc(`${w.name} (${w.cls})`)).join(', ')}</p>` : '';
+      if (got.waiting) $('#go').onclick = guard(async () => { if (confirm(`Cho ${got.queue.length} em đang chờ bắt đầu ngay?`)) { await call('startNow', { id }); await refresh(); } });
+      clearInterval(poll); poll = setInterval(() => refresh().catch(() => {}), got.waiting ? 10000 : 30000);
+      rows = got.rows.sort((a, b) => a.cls.localeCompare(b.cls) || a.name.localeCompare(b.name, 'vi'));
       const roster = Object.entries(data.classes).filter(([c]) => !exam.classes.length || exam.classes.includes(c)).flatMap(([c, l]) => l.map(s => ({ ...s, cls: c })));
       const missing = roster.filter(s => !rows.some(r => r.cls === s.cls && r.code === s.code));
       $('#sum').textContent = `Đã nộp ${rows.filter(r => r.submittedAt).length} · Đang làm ${rows.filter(r => !r.submittedAt).length} · Chưa vào ${missing.length}` + (missing.length && missing.length <= 30 ? ': ' + missing.map(s => `${s.name} (${s.cls})`).join(', ') : '');
@@ -264,7 +270,6 @@ async function results(id) {
   $('#exp').onclick = guard(async () => exportResults(rows));
   $('#clr').onclick = guard(async () => { if (confirm('Xoá toàn bộ bài làm của đề này?')) { await call('clearResults', { id }); await refresh(); } });
   await refresh();
-  poll = setInterval(() => refresh().catch(() => {}), 30000);
 }
 
 async function lessons() {
