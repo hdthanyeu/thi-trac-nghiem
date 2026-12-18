@@ -60,7 +60,7 @@ async function home() {
   const quick = `<div class="quick"><section><h3>📝 Đề thi đang mở</h3>${open.map(testRow).join('') || '<p class="none">Hiện chưa có đề thi nào đang mở.</p>'}</section>
     <section><h3>📚 Tài liệu ôn tập mới</h3>${h.lessons.slice(0, 5).map(mini).join('') || '<p class="none">Chưa có tài liệu.</p>'}</section></div>`;
   document.body.classList.add('home');
-  app.innerHTML = `<div class="topbar"><div class="marquee"><span>Dao có mài mới sắc, người có học mới nên</span></div>
+  app.innerHTML = `<div class="topbar"><div class="marquee"><span>Chúc các em học tập đạt kết quả tốt nhất</span></div>
       ${me.name ? `<div class="userchip">👋 <b>${esc(me.name)}</b><span>Lớp <b>${esc(me.cls)}</b></span><button class="alt" id="out">Đăng xuất</button></div>` : ''}</div>
     <div class="hero"><img src="/logo.svg" alt="Logo"><h1>Thi và ôn tập trực tuyến</h1></div>
     ${me.name ? `<p class="err" id="err"></p>`
@@ -70,9 +70,6 @@ async function home() {
       <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><button>Đăng nhập</button><p class="err" id="err"></p></form>`}
     ${nav}${quick}
     <footer class="foot"><div class="fbrand"><img src="/logo.svg" alt=""><div><b>Thi và ôn tập trực tuyến</b><small>Dao có mài mới sắc, người có học mới nên</small></div></div>
-      <div class="fcontact"><span class="flabel">Liên hệ hỗ trợ</span>
-        <div class="fperson"><span class="avatar">Đ</span><div><b>Thầy Đức</b><a class="phone" href="tel:0974531689">📞 0974 531 689</a></div></div></div>
-      <a class="fcall" href="tel:0974531689">Gọi cho thầy</a>
       <div class="fcopy">© ${new Date().getFullYear()} · Trang web phục vụ học tập tại lớp</div></footer>`;
   if (me.name) $('#out').onclick = logout;
   else $('#signin').onsubmit = async e => {
