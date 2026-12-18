@@ -29,12 +29,24 @@ async function home() {
   };
   const known = x => PROGRAMS.some(p => p[0] === x.program) && GRADES.includes(x.grade);
   const mini = l => `<button class="row" data-lesson="${l.id}"><span class="ico">📖</span><span><b>${esc(l.title)}</b><small>${l.count ? `📝 ${l.count} câu luyện tập${l.readMinutes ? ` · đọc ${l.readMinutes} phút để mở` : ''}` : 'Tài liệu'}${l.subject ? ' · ' + esc(l.subject) : ''}</small></span></button>`;
-  const miniEx = e => `<button class="row" data-id="${e.id}" data-mon="" data-phone="1"><span class="ico">🧩</span><span><b>${esc(e.title)}</b><small>Đề luyện tập · ${e.count} câu</small></span></button>`;
+  const miniEx = e => `<button class="row" data-id="${e.id}" data-title="${esc(e.title)}" data-mon="" data-phone="1"><span class="ico">🧩</span><span><b>${esc(e.title)}</b><small>Đề luyện tập · ${e.count} câu</small></span></button>`;
   const grade = (title, sub, match, cls = '') => {
     const ls = h.lessons.filter(match), ex = practice.filter(match), n = ls.length + ex.length;
     return `<div class="grade ${cls}" tabindex="0"><div class="gbtn"><b>${title}</b><small>${n ? n + ' nội dung' : 'Sắp có'}</small></div>
       <div class="pop"><div class="pophead">${sub}</div>${ls.map(mini).join('')}${ex.map(miniEx).join('') || ''}${n ? '' : '<p class="muted">Chưa có nội dung.</p>'}</div></div>`;
   };
+  // Phần thi: cùng cách chia chương trình và khối
+  const tests = h.exams.filter(e => e.mode === 'exam');
+  const testRow = e => `<button class="row" data-id="${e.id}" data-title="${esc(e.title)}" data-mon="${e.monitor ? 1 : ''}" data-phone="${e.allowPhone ? 1 : ''}" data-closed="${e.closed ? 1 : ''}"><span class="ico">${e.closed ? '📊' : e.waiting ? '⏳' : '📝'}</span><span><b>${esc(e.title)}</b>
+    <small>${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}</small>
+    <small>${e.closed ? 'Đã đóng · bấm để xem điểm và đáp án' : e.waiting ? (e.opensAt ? 'Phòng chờ · bắt đầu lúc ' + new Date(e.opensAt).toLocaleString('vi') : 'Phòng chờ · chờ giáo viên cho bắt đầu') : 'Đang mở · bấm để vào thi / xem kết quả'}${e.monitor ? ' · giám sát màn hình' : ''}</small></span></button>`;
+  const testGrade = (title, sub, match) => {
+    const ex = tests.filter(match);
+    return `<div class="grade" tabindex="0"><div class="gbtn"><b>${title}</b><small>${ex.length ? ex.length + ' đề' : 'Chưa có đề'}</small></div>
+      <div class="pop"><div class="pophead">${sub}</div>${ex.map(testRow).join('') || '<p class="muted">Chưa có đề thi.</p>'}</div></div>`;
+  };
+  const testGroups = PROGRAMS.map(([p, t], i) => `<div class="prog p${i}"><h3>${t}</h3><div class="grades">${GRADES.map(g => testGrade(g, t + ' · Khối ' + g, x => x.program === p && x.grade === g)).join('')}</div></div>`).join('')
+    + (tests.some(x => !known(x)) ? `<div class="prog"><h3>Đề khác</h3><div class="grades">${testGrade('Khác', 'Chưa phân loại', x => !known(x))}</div></div>` : '');
   const groups = PROGRAMS.map(([p, t], i) => `<div class="prog p${i}"><h3>${t}</h3><div class="grades">${GRADES.map(g => grade(g, t + ' · Khối ' + g, x => x.program === p && x.grade === g)).join('')}</div></div>`).join('')
     + (h.lessons.concat(practice).some(x => !known(x)) ? `<div class="prog"><h3>Nội dung khác</h3><div class="grades">${grade('Khác', 'Chưa phân loại', x => !known(x))}</div></div>` : '');
   document.body.classList.add('home');
@@ -46,7 +58,7 @@ async function home() {
       <label>Lớp<input id="cls" list="cl" placeholder="12A1"><datalist id="cl">${h.classes.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label></div>
       <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><button>Đăng nhập</button><p class="err" id="err"></p></form>`}
     <div class="columns">
-      <section class="side exam"><h2><span>📝</span> Thi, kiểm tra</h2>${list('exam')}</section>
+      <section class="side exam"><h2><span>📝</span> Thi, kiểm tra</h2><p class="hint">Rê chuột vào khối để xem các đề thi</p>${testGroups}</section>
       <section class="side practice"><h2><span>📚</span> Ôn tập</h2><p class="hint">Rê chuột vào khối để xem các bài học</p>${groups}</section></div>`;
   if (me.name) $('#out').onclick = logout;
   else $('#signin').onsubmit = async e => {
@@ -163,7 +175,7 @@ async function start(btn) {
     if (btn.dataset.mon && isPhone && !btn.dataset.phone) throw new Error('Đề này chỉ cho thi trên máy tính.');
     if (btn.dataset.mon && !isPhone) { stream = await askScreen(); document.documentElement.requestFullscreen?.().catch(() => {}); }
     const req = { ...who, device, phone: isPhone }, data = await api('start', req);
-    if (data.waiting) waitRoom(data, req, btn.closest('.item').querySelector('b').textContent); else open_(data);
+    if (data.waiting) waitRoom(data, req, btn.dataset.title || ''); else open_(data);
   } catch (e) {
     stopStream();
     err.textContent = e.message;
