@@ -160,3 +160,12 @@ body.home .who .err{color:#fca5a5}
 .fly{width:min(300px,62vw)}
 
 .hero{padding-top:22px}
+
+/* Đầu trang: chữ chạy trên cùng, tên học sinh ở góc phải; tiêu đề viết hoa, cỡ lớn */
+.topbar{display:flex;align-items:center;gap:12px;margin:0 0 6px}
+.topbar .marquee{flex:1;min-width:0;margin:0;font-size:16px}
+.userchip{display:flex;align-items:center;gap:8px;white-space:nowrap;background:#ffffff18;border:1px solid #ffffff2a;color:#e2e8f0;border-radius:99px;padding:4px 6px 4px 14px;font-size:15px;backdrop-filter:blur(8px)}
+.userchip b{color:#fff}.userchip button{margin:0;padding:6px 14px;border-radius:99px;background:#ffffff26;color:#fff}
+body.home .hero h1{text-transform:uppercase;font-size:clamp(30px,6.5vw,56px);letter-spacing:1px;line-height:1.15}
+body.home .hero{padding-top:14px}
+@media(max-width:640px){.topbar{flex-direction:column;align-items:stretch}.userchip{justify-content:center}}
