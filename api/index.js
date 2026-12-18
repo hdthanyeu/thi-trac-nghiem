@@ -9,9 +9,10 @@ const norm = s => String(s || '').normalize('NFC').trim().replace(/\s+/g, ' ').t
 const password = () => process.env.ADMIN_PASSWORD || '';
 const sign = s => createHmac('sha256', password()).update(s).digest('hex');
 const same = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-const examOpen = e => e.open && (e.mode === 'exam' || !e.opensAt || Date.now() >= e.opensAt) && (!e.closesAt || Date.now() <= e.closesAt);
+const lobbyOn = e => e.mode === 'exam' && e.lobby !== false;
+const examOpen = e => e.open && (lobbyOn(e) || !e.opensAt || Date.now() >= e.opensAt) && (!e.closesAt || Date.now() <= e.closesAt);
 // Đề kiểm tra đã mở nhưng chưa tới giờ: học sinh ngồi phòng chờ. hold = chờ giáo viên bấm bắt đầu
-const waiting = e => e.mode === 'exam' && (e.opensAt ? Date.now() < e.opensAt : !!e.hold);
+const waiting = e => lobbyOn(e) && (e.opensAt ? Date.now() < e.opensAt : !!e.hold);
 const waitInfo = e => ({ waiting: waiting(e), opensAt: e.opensAt || 0, serverNow: Date.now() });
 
 function checkAdmin(token) {
@@ -396,7 +397,7 @@ const admin = {
     const num = (v, d) => Number(v) >= 0 && v !== '' && v != null ? Number(v) : d;
     const out = { id: old?.id || randomUUID().slice(0, 8), createdAt: old?.createdAt || Date.now(),
       title: String(e.title).trim(), subject: String(e.subject || ''), ...groupOf(e), mode: e.mode === 'practice' ? 'practice' : 'exam',
-      duration: num(e.duration, 45), classes: (e.classes || []).map(String), open: !!e.open,
+      duration: num(e.duration, 45), classes: (e.classes || []).map(String), open: !!e.open, lobby: e.lobby !== false,
       shuffleQ: !!e.shuffleQ, shuffleA: !!e.shuffleA, monitor: e.mode !== 'practice' && !!e.monitor, allowPhone: e.allowPhone !== false,
       showAnswers: ['now', 'never', 'all'].includes(e.showAnswers) ? e.showAnswers : 'never',
       opensAt: num(e.opensAt, 0), closesAt: num(e.closesAt, 0),
@@ -405,7 +406,7 @@ const admin = {
       questions: e.questions, images: e.images || {} };
     need(total(out), 'Số câu mỗi phần đang bằng 0 hết. Hãy nhập lại.');
     // Vừa mở đề kiểm tra: chờ đến giờ hoặc chờ giáo viên bấm bắt đầu
-    out.hold = out.open && !old?.open ? out.mode === 'exam' : !!old?.hold;
+    out.hold = lobbyOn(out) && (out.open && !old?.open ? true : !!old?.hold);
     // Đóng giờ hẹn cũ đã qua để lần mở mới vẫn có phòng chờ
     if (out.open && !old?.open && out.opensAt && out.opensAt < Date.now() - 12 * 3600000) out.opensAt = 0;
     // Đổi nội dung đề khi đã có bài làm sẽ làm sai việc chấm
@@ -418,7 +419,7 @@ const admin = {
     const e = await getH('exams', id); need(e, 'Không có đề.');
     e.open = !e.open;
     if (e.open) {
-      e.closesAt = 0; e.hold = e.mode === 'exam';
+      e.closesAt = 0; e.hold = lobbyOn(e);
       if (e.opensAt <= Date.now()) e.opensAt = 0;
       await redis('DEL', 'wait:' + id);
     }

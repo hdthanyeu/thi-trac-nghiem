@@ -127,7 +127,7 @@ function quizView(quiz, images) {
 
 function edit(e) {
   clearInterval(poll);
-  const x = e || { mode: 'exam', duration: 45, classes: [], shuffleQ: true, shuffleA: true, monitor: true, allowPhone: true, showAnswers: 'all', points: { mc: .25, tf: 1, sa: .25 }, images: {} };
+  const x = e || { mode: 'exam', duration: 45, classes: [], shuffleQ: true, shuffleA: true, monitor: true, allowPhone: true, lobby: true, showAnswers: 'all', points: { mc: .25, tf: 1, sa: .25 }, images: {} };
   let images = { ...x.images };
   const pick = x.pick || {};
   const local = t => t ? new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
@@ -147,7 +147,7 @@ function edit(e) {
     ${[['mc', 'I'], ['tf', 'II'], ['sa', 'III']].map(([t, r]) => `<label>Số câu Phần ${r}<input type="number" min="0" step="1" id="n${t}" value="${pick[t] ?? ''}" placeholder="Tất cả"></label>`).join('')}
     <label>Rời màn hình mấy lần thì tự thu bài (0 = không thu)<input type="number" min="0" step="1" id="maxVio" value="${x.maxViolations ?? 2}"></label></div>
     <p><b>Lớp được thi</b> (không chọn = tất cả)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
-    <div class="grid">${chk('shuffleQ', x.shuffleQ, 'Đảo thứ tự câu')}${chk('shuffleA', x.shuffleA, 'Đảo phương án và ý a, b, c, d')}${chk('monitor', x.monitor, 'Giám sát màn hình')}${chk('open', x.open, 'Mở đề (kiểm tra: học sinh vào phòng chờ đến giờ)')}${chk('allowPhone', x.allowPhone !== false, 'Cho phép thi trên điện thoại (chỉ ghi số lần rời màn hình)')}</div></div>
+    <div class="grid">${chk('shuffleQ', x.shuffleQ, 'Đảo thứ tự câu')}${chk('shuffleA', x.shuffleA, 'Đảo phương án và ý a, b, c, d')}${chk('monitor', x.monitor, 'Giám sát màn hình')}${chk('lobby', x.lobby !== false, 'Chờ thi cùng: học sinh vào phòng chờ, đến giờ hoặc khi thầy bấm bắt đầu thì cả lớp thi cùng lúc (bỏ chọn: mở đề là thi ngay)')}${chk('open', x.open, 'Mở đề')}${chk('allowPhone', x.allowPhone !== false, 'Cho phép thi trên điện thoại (chỉ ghi số lần rời màn hình)')}</div></div>
     <div class="card"><h3>Nội dung đề</h3><p class="muted">Tải file Word (.docx) hoặc dán văn bản. Đáp án đúng: gạch chân chữ cái A/B/C/D trong Word, hoặc thêm dấu * phía trước, hoặc dòng "Đáp án: B". Công thức gõ dạng $...$ (LaTeX); công thức Equation của Word cần đổi sang LaTeX hoặc chụp thành ảnh.</p>
     <input type="file" id="file" accept=".docx,.txt"><textarea id="text" placeholder="${esc(SAMPLE)}">${e ? esc(toText(e)) : ''}</textarea>
     <button class="alt" id="prev">Xem trước</button><button id="save">Lưu đề</button><button class="alt" id="sample">Chèn đề mẫu</button><div id="preview"></div></div>`;
@@ -181,7 +181,7 @@ function edit(e) {
       showAnswers: $('#showAnswers').value, opensAt: time('#opensAt'), closesAt: time('#closesAt'),
       pick: { mc: $('#nmc').value, tf: $('#ntf').value, sa: $('#nsa').value }, maxViolations: $('#maxVio').value,
       points: { mc: $('#pmc').value, tf: $('#ptf').value, sa: $('#psa').value }, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value),
-      shuffleQ: $('#shuffleQ').checked, shuffleA: $('#shuffleA').checked, monitor: $('#monitor').checked, allowPhone: $('#allowPhone').checked, open: $('#open').checked,
+      shuffleQ: $('#shuffleQ').checked, shuffleA: $('#shuffleA').checked, monitor: $('#monitor').checked, allowPhone: $('#allowPhone').checked, lobby: $('#lobby').checked, open: $('#open').checked,
       questions: p.questions, images: Object.fromEntries(Object.entries(images).filter(([k]) => used.includes(`[[img:${k}]]`))) };
     if (JSON.stringify(exam).length > 900000) return alert('Đề quá nặng (nhiều ảnh). Hãy giảm số ảnh hoặc tách đề.');
     await call('saveExam', { exam }); await home();

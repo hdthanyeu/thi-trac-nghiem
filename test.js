@@ -225,3 +225,15 @@ assert.equal(tr.length, 2, 'lần 1, lần 2; nộp trùng một phiếu chỉ t
 assert.ok(stt.data[ls.id].read && (await call('lessonStats', {})).code === 401);
 assert.equal((await call('speed', { token: t8 })).region, 'máy cục bộ');
 console.log('KIỂM TRA GIẢI THÍCH VÀ THỐNG KÊ HỌC TẬP ĐẠT');
+
+// Chờ thi cùng / không chờ: bỏ chọn thì mở đề là vào thi ngay; chọn thì vào phòng chờ
+const { token: t9 } = await call('login', { password: 'matkhauthu1' });
+const nl = await call('saveExam', { token: t9, hold: true, exam: { title: 'KhongCho', open: true, lobby: false, questions: p.questions } });
+const w9 = await call('start', { examId: nl.id, name: 'Nguyễn Văn An', cls: '12A1', device: 'device-nl1' });
+assert.ok(w9.questions && !w9.waiting, 'không chờ: vào thi ngay');
+assert.equal((await call('exams', { token: t9 })).exams?.find?.(e => e.id === nl.id)?.waiting ?? false, false);
+const cl = await call('saveExam', { token: t9, hold: true, exam: { title: 'CoCho', open: true, lobby: true, questions: p.questions } });
+assert.equal((await call('start', { examId: cl.id, name: 'Nguyễn Văn An', cls: '12A1', device: 'device-nl2' })).waiting, true);
+await call('toggle', { token: t9, id: nl.id }); await call('toggle', { token: t9, id: nl.id });
+assert.ok((await call('start', { examId: nl.id, name: 'Nguyễn Văn An', cls: '12A1', device: 'device-nl1' })).questions, 'mở lại vẫn không chờ');
+console.log('KIỂM TRA CHỜ THI CÙNG ĐẠT');
