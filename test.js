@@ -43,7 +43,7 @@ console.log('TẤT CẢ KIỂM TRA ĐẠT');
 
 const l = await call('saveLesson', { token, lesson: { title: 'Bài 1', text: 'Nội dung', videos: ['https://youtu.be/abcdefghijk', 'javascript:alert(1)'], published: true } });
 assert.equal((await call('home')).lessons.length, 1);
-assert.deepEqual((await call('lesson', { id: l.id })).lesson.videos, ['https://youtu.be/abcdefghijk']);
+assert.deepEqual((await call('lesson', { id: l.id, name: 'Nguyễn Văn An', cls: '12A1' })).lesson.videos, ['https://youtu.be/abcdefghijk']);
 await call('saveLesson', { token, lesson: { id: l.id, title: 'Bài 1', published: false } });
 assert.equal((await call('lesson', { id: l.id })).code, 404);
 assert.equal((await call('saveLesson', { lesson: { title: 'x' } })).code, 401);
@@ -119,3 +119,15 @@ assert.equal((await call('lookup', an)).code, 400);
 await call('toggle', { token: t3, id: kq.id });
 assert.equal((await call('start', { ...an, device: 'device-kq-9' })).code, 200);
 console.log('KIỂM TRA XEM KẾT QUẢ ĐẠT');
+
+// Đếm lượt truy cập và phân loại ôn tập
+const { token: t4 } = await call('login', { password: 'matkhauthu1' });
+await call('clearVisits', { token: t4 });
+const bai = await call('saveLesson', { token: t4, lesson: { title: 'CT', program: 'chuyen', grade: '10', published: true } });
+assert.equal((await call('lesson', { id: bai.id })).code, 400);
+assert.equal((await call('lesson', { id: bai.id, name: 'Người Lạ', cls: '12A1' })).code, 400);
+for (let i = 0; i < 2; i++) await call('lesson', { id: bai.id, name: 'nguyễn văn an', cls: '12a1' });
+assert.equal((await call('visits', { token: t4 })).counts['12a1|HS1|tailieu'], 2);
+assert.equal((await call('visits')).code, 401);
+assert.deepEqual((await call('getLesson', { token: t4, id: bai.id })).lesson.grade, '10');
+console.log('KIỂM TRA LƯỢT TRUY CẬP ĐẠT');

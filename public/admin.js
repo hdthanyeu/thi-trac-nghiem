@@ -20,8 +20,9 @@ function login() {
 async function load() {
   clearInterval(poll);
   $('#print')?.remove();
-  $('#nav').innerHTML = '<button class="alt" id="n1">Đề thi</button><button class="alt" id="n2">Lớp học</button><button class="alt" id="n4">Tài liệu ôn tập</button><button class="alt" id="n3">Thoát</button>';
+  $('#nav').innerHTML = '<button class="alt" id="n1">Đề thi</button><button class="alt" id="n2">Lớp học</button><button class="alt" id="n4">Tài liệu ôn tập</button><button class="alt" id="n5">Lượt truy cập</button><button class="alt" id="n3">Thoát</button>';
   $('#n4').onclick = guard(lessons);
+  $('#n5').onclick = guard(visits);
   $('#n1').onclick = guard(home); $('#n2').onclick = guard(classes);
   $('#n3').onclick = () => { token = null; store.set('token', null); login(); };
   data = await call('overview');
@@ -30,7 +31,7 @@ async function load() {
 async function home() {
   await load();
   app.innerHTML = '<button id="new">+ Tạo đề mới</button>' + data.exams.map(e => `<div class="card"><b>${esc(e.title)}</b>
-    <div class="muted">${e.mode === 'exam' ? 'Kiểm tra' : 'Ôn tập'} · ${esc(e.subject)} · ${e.count} câu · ${e.open ? '🟢 Đang mở' : '⚪ Đang đóng'}</div>
+    <div class="muted">${e.mode === 'exam' ? 'Kiểm tra' : 'Ôn tập · ' + esc(groupName(e))} · ${esc(e.subject)} · ${e.count} câu · ${e.open ? '🟢 Đang mở' : '⚪ Đang đóng'}</div>
     <div data-id="${e.id}"><button data-a="toggle">${e.open ? 'Đóng đề' : 'Mở đề'}</button><button data-a="results" class="alt">Kết quả & giám sát</button>
     <button data-a="edit" class="alt">Sửa</button><button data-a="del" class="red">Xoá</button></div></div>`).join('');
   $('#new').onclick = () => edit();
@@ -108,7 +109,7 @@ function edit(e) {
   const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
   const chk = (id, on, label) => `<label><input type="checkbox" id="${id}" ${on ? 'checked' : ''}>${label}</label>`;
   app.innerHTML = `<div class="card"><h2>${e ? 'Sửa đề' : 'Tạo đề mới'}</h2><div class="grid">
-    <label>Tên đề<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" value="${esc(x.subject || '')}"></label>
+    <label>Tên đề<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" value="${esc(x.subject || '')}"></label>${groupSelects(x)}
     <label>Loại<select id="mode">${opt('exam', x.mode, 'Kiểm tra')}${opt('practice', x.mode, 'Ôn tập (làm nhiều lần, xem đáp án)')}</select></label>
     <label>Thời gian (phút, 0 = không giới hạn)<input type="number" min="0" id="duration" value="${x.duration}"></label>
     <label>Xem đáp án<select id="showAnswers">${opt('now', x.showAnswers, 'Cho xem ngay khi nộp')}${opt('never', x.showAnswers, 'Không cho xem')}${opt('all', x.showAnswers, 'Cho xem khi tất cả thi xong')}</select></label>
@@ -152,7 +153,7 @@ function edit(e) {
     if (!p.questions.length) return alert('Chưa có câu hỏi hợp lệ.');
     if (p.errors.length && !confirm(`Có ${p.errors.length} câu lỗi sẽ KHÔNG được lưu vào đề:\n\n${p.errors.slice(0, 8).join('\n')}${p.errors.length > 8 ? '\n…' : ''}\n\nVẫn lưu ${p.questions.length} câu hợp lệ?`)) return;
     const used = JSON.stringify(p.questions), time = id => $(id).value ? new Date($(id).value).getTime() : 0;
-    const exam = { id: x.id, title: $('#title').value, subject: $('#subject').value, mode: $('#mode').value, duration: $('#duration').value,
+    const exam = { id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, mode: $('#mode').value, duration: $('#duration').value,
       showAnswers: $('#showAnswers').value, opensAt: time('#opensAt'), closesAt: time('#closesAt'),
       pick: { mc: $('#nmc').value, tf: $('#ntf').value, sa: $('#nsa').value }, maxViolations: $('#maxVio').value,
       points: { mc: $('#pmc').value, tf: $('#ptf').value, sa: $('#psa').value }, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value),
@@ -251,7 +252,7 @@ async function lessons() {
   await load();
   const { lessons: list } = await call('lessons');
   app.innerHTML = '<button id="new">+ Thêm tài liệu</button>' + (list.map(l => `<div class="card"><b>${esc(l.title)}</b>
-    <div class="muted">${esc(l.subject)} · ${l.published ? '🟢 Học sinh đang xem được' : '⚪ Đang ẩn'}</div>
+    <div class="muted">${esc(groupName(l))} · ${esc(l.subject)} · ${l.published ? '🟢 Học sinh đang xem được' : '⚪ Đang ẩn'}</div>
     <div data-id="${l.id}"><button data-a="edit" class="alt">Sửa</button><button data-a="del" class="red">Xoá</button></div></div>`).join('') || '<p class="muted">Chưa có tài liệu nào.</p>');
   $('#new').onclick = () => editLesson();
   app.querySelectorAll('[data-a]').forEach(b => b.onclick = guard(async () => {
@@ -264,7 +265,7 @@ async function lessons() {
 function editLesson(x = { published: true, classes: [], images: {}, videos: [], text: '' }) {
   const images = { ...x.images };
   app.innerHTML = `<div class="card"><h2>${x.id ? 'Sửa tài liệu' : 'Thêm tài liệu ôn tập'}</h2><div class="grid">
-    <label>Tên bài<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" value="${esc(x.subject || '')}"></label></div>
+    <label>Tên bài<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" value="${esc(x.subject || '')}"></label>${groupSelects(x)}</div>
     <p><b>Dành cho lớp</b> (chỉ để ghi chú)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
     <label>Nội dung<textarea id="text" placeholder="Gõ hoặc dán nội dung ôn tập">${esc(x.text)}</textarea></label>
     <label>Chèn hình ảnh (đặt con trỏ vào chỗ muốn chèn rồi chọn ảnh)<input type="file" id="pics" accept="image/*" multiple></label>
@@ -272,7 +273,7 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     <label>Video: mỗi dòng một đường link YouTube hoặc Google Drive<textarea id="videos" style="min-height:90px">${esc(x.videos.join('\n'))}</textarea></label>
     <label><input type="checkbox" id="pub" ${x.published ? 'checked' : ''}>Cho học sinh xem</label>
     <button class="alt" id="prev">Xem trước</button><button id="save">Lưu tài liệu</button></div><div id="preview"></div>`;
-  const read = () => ({ id: x.id, title: $('#title').value, subject: $('#subject').value, text: $('#text').value,
+  const read = () => ({ id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, text: $('#text').value,
     classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), published: $('#pub').checked,
     videos: $('#videos').value.split(/\s+/).filter(Boolean),
     images: Object.fromEntries(Object.entries(images).filter(([k]) => $('#text').value.includes(`[[img:${k}]]`))) });
@@ -298,6 +299,30 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
 }
 
 const when = t => new Date(t).toLocaleString('vi');
+
+async function visits() {
+  await load();
+  const { counts, seen } = await call('visits');
+  const kinds = [['kiem', 'Vào kiểm tra'], ['luyen', 'Luyện tập'], ['tailieu', 'Xem tài liệu'], ['ketqua', 'Xem kết quả']];
+  // Cả lớp trong danh sách (kể cả em chưa vào lần nào) và người ngoài danh sách đã vào ôn tập
+  const all = new Map(Object.entries(data.classes).flatMap(([cls, l]) => l.map(s => [cls.toLowerCase() + '|' + s.code, { ...s, cls }])));
+  for (const [k, v] of Object.entries(seen)) all.set(k, { ...all.get(k), ...v });
+  const list = [...all].map(([k, s]) => { const n = kinds.map(([t]) => counts[k + '|' + t] || 0); return { ...s, n, total: n.reduce((a, b) => a + b, 0) }; })
+    .sort((a, b) => a.cls.localeCompare(b.cls, 'vi', { numeric: true }) || a.name.split(' ').pop().localeCompare(b.name.split(' ').pop(), 'vi'));
+  const names = [...new Set(list.map(s => s.cls))];
+  app.innerHTML = `<div class="card"><h2>Lượt truy cập của học sinh</h2><label>Lớp<select id="vc"><option value="">Tất cả</option>${names.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
+    <button id="ref">Làm mới</button><button class="alt" id="exp">Xuất Excel</button><button class="red" id="clr">Đếm lại từ đầu</button><p class="muted" id="sum"></p><div id="tbl"></div></div>`;
+  const shown = () => list.filter(s => !$('#vc').value || s.cls === $('#vc').value);
+  const draw = () => {
+    const l = shown();
+    $('#sum').textContent = `${l.length} học sinh · ${l.filter(s => s.total).length} em đã vào · ${l.reduce((a, s) => a + s.total, 0)} lượt`;
+    $('#tbl').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ tên</th>${kinds.map(k => `<th>${k[1]}</th>`).join('')}<th>Tổng</th><th>Lần cuối</th></tr>${l.map(s => `<tr><td>${esc(s.cls)}</td><td>${esc(s.code)}</td><td>${esc(s.name)}</td>${s.n.map(n => `<td>${n}</td>`).join('')}<td><b>${s.total}</b></td><td>${s.last ? when(s.last) : ''}</td></tr>`).join('')}</table>`;
+  };
+  $('#vc').onchange = draw; $('#ref').onclick = guard(visits);
+  $('#exp').onclick = () => sheet(shown().map(s => ({ 'Lớp': s.cls, 'Mã HS': s.code, 'Họ và tên': s.name, ...Object.fromEntries(kinds.map((k, i) => [k[1], s.n[i]])), 'Tổng': s.total, 'Lần cuối': s.last ? when(s.last) : '' })), 'luot-truy-cap.xlsx');
+  $('#clr').onclick = guard(async () => { if (confirm('Xoá toàn bộ số lượt truy cập đã đếm?')) { await call('clearVisits'); await visits(); } });
+  draw();
+}
 
 // Một tệp Excel nhiều sheet. Sheet đầu (danh sách kết quả) giữ nguyên như cũ.
 function exportResults(rows) {

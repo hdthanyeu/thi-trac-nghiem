@@ -99,6 +99,15 @@ async function identify(exam, { name, cls, code }) {
   return { name: found[0].name, cls: className, code: found[0].code, sKey: norm(className) + '|' + found[0].code };
 }
 
+// Chương trình và khối của tài liệu, đề luyện tập
+const groupOf = x => ({ program: ['chuyen', 'coban'].includes(x.program) ? x.program : '', grade: ['10', '11', '12'].includes(String(x.grade)) ? String(x.grade) : '' });
+
+// Đếm lượt truy cập của học sinh: kiem = vào kiểm tra, luyen = luyện tập, tailieu = xem tài liệu, ketqua = xem kết quả
+async function track(who, kind) {
+  await redis('HINCRBY', 'visits', who.sKey + '|' + kind, 1);
+  await setH('seen', who.sKey, { name: who.name, cls: who.cls, code: who.code, last: Date.now() });
+}
+
 const student = {
   home() { return cached('home', () => student.freshHome()); },
 
@@ -111,12 +120,13 @@ const student = {
     return { lessons, classes: Object.keys(classes).sort((a, b) => a.localeCompare(b, 'vi', { numeric: true })),
       exams: [...Object.values(exams).filter(examOpen), ...closed].sort((a, b) => b.createdAt - a.createdAt).map(e => ({
         id: e.id, title: e.title, subject: e.subject, mode: e.mode, duration: e.duration,
-        classes: e.classes, monitor: e.monitor, allowPhone: e.allowPhone !== false, maxViolations: maxVio(e), count: total(e), closed: !examOpen(e) })) };
+        classes: e.classes, ...groupOf(e), monitor: e.monitor, allowPhone: e.allowPhone !== false, maxViolations: maxVio(e), count: total(e), closed: !examOpen(e) })) };
   },
 
-  async lesson({ id }) {
+  async lesson({ id, name, cls, code }) {
     const meta = await getH('lessons', String(id));
     need(meta && meta.published, 'Tài liệu không còn được mở.', 404);
+    await track(await identify({ classes: [], mode: 'practice' }, { name, cls, code }), 'tailieu');
     return { lesson: { ...meta, ...JSON.parse(await redis('GET', 'lesson:' + meta.id) || '{}') } };
   },
 
@@ -134,6 +144,7 @@ const student = {
       return {};
     }
     const done = res[att.id] || await finish(exam, att);
+    await track(who, 'ketqua');
     return { examId: exam.id, attemptId: att.id, key: att.key, result: await resultFor(exam, att, done) };
   },
 
@@ -147,6 +158,7 @@ const student = {
     need(!onPhone || !exam.monitor || exam.allowPhone !== false, 'Đề này chỉ cho thi trên máy tính.');
     device = ctx.device || String(device || '').slice(0, 64);
     need(device, 'Không nhận diện được máy.');
+    await track(who, practice ? 'luyen' : 'kiem');
     const sKey = who.sKey, id = randomUUID(), key = randomUUID();
 
     if (!practice) {
@@ -227,6 +239,8 @@ function session(exam, att) {
 const clearExam = id => redis('DEL', 'att:' + id, 'res:' + id, 'ans:' + id, 'vio:' + id, 'stu:' + id);
 
 const admin = {
+  async visits() { return { counts: await allH('visits'), seen: await allH('seen') }; },
+  async clearVisits() { await redis('DEL', 'visits', 'seen'); return {}; },
   async lessons() { return { lessons: Object.values(await allH('lessons')).sort((a, b) => b.createdAt - a.createdAt) }; },
   async getLesson({ id }) {
     const meta = await getH('lessons', String(id)); need(meta, 'Không có tài liệu.');
@@ -239,7 +253,7 @@ const admin = {
     need(body.length <= 900000, 'Tài liệu quá nặng. Hãy bớt ảnh hoặc tách thành nhiều bài.');
     const old = l.id ? await getH('lessons', String(l.id)) : null;
     const meta = { id: old?.id || randomUUID().slice(0, 8), createdAt: old?.createdAt || Date.now(), title: String(l.title).trim().slice(0, 150),
-      subject: String(l.subject || '').slice(0, 50), classes: (l.classes || []).map(String), published: !!l.published };
+      subject: String(l.subject || '').slice(0, 50), ...groupOf(l), classes: (l.classes || []).map(String), published: !!l.published };
     await redis('SET', 'lesson:' + meta.id, body);
     await setH('lessons', meta.id, meta);
     return { id: meta.id };
@@ -273,7 +287,7 @@ const admin = {
     const count = v => v === '' || v == null || !(Number(v) >= 0) ? null : Math.floor(Number(v));
     const num = (v, d) => Number(v) >= 0 && v !== '' && v != null ? Number(v) : d;
     const out = { id: old?.id || randomUUID().slice(0, 8), createdAt: old?.createdAt || Date.now(),
-      title: String(e.title).trim(), subject: String(e.subject || ''), mode: e.mode === 'practice' ? 'practice' : 'exam',
+      title: String(e.title).trim(), subject: String(e.subject || ''), ...groupOf(e), mode: e.mode === 'practice' ? 'practice' : 'exam',
       duration: num(e.duration, 45), classes: (e.classes || []).map(String), open: !!e.open,
       shuffleQ: !!e.shuffleQ, shuffleA: !!e.shuffleA, monitor: e.mode !== 'practice' && !!e.monitor, allowPhone: e.allowPhone !== false,
       showAnswers: ['now', 'never', 'all'].includes(e.showAnswers) ? e.showAnswers : 'never',

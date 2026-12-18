@@ -3,12 +3,28 @@ const app = $('#app');
 let device = store.get('device') || (crypto.randomUUID ? crypto.randomUUID() : 'd' + Date.now() + Math.random().toString(36).slice(2));
 store.set('device', device);
 
+const me = { name: '', cls: '', code: '' }; // giữ họ tên, lớp khi quay về trang chủ (không lưu lại trên máy)
+const opened = new Set(); // các mục ôn tập đang mở
+
 async function home() {
   cleanup();
   const h = await api('home');
   const list = m => h.exams.filter(e => e.mode === m).map(e => `
     <div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}${e.maxViolations ? ` · Rời màn hình ${e.maxViolations} lần sẽ bị thu bài` : ''}</div>
     <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}" data-phone="${e.allowPhone ? 1 : ''}" data-closed="${e.closed ? 1 : ''}">${e.closed ? 'Xem điểm và đáp án' : m === 'exam' ? 'Vào thi / Xem kết quả' : 'Luyện tập'}</button></div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>';
+  const lessonCard = l => `<div class="card item"><b>${esc(l.title)}</b><div class="muted">${esc([l.subject, l.classes.length ? 'Lớp ' + l.classes.join(', ') : ''].filter(Boolean).join(' · '))}</div>
+    <button data-lesson="${l.id}">Xem bài</button></div>`;
+  const practice = h.exams.filter(e => e.mode === 'practice');
+  const card = e => `<div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}</div>
+    <button data-id="${e.id}" data-mon="" data-phone="1">Luyện tập</button></div>`;
+  const content = match => {
+    const ls = h.lessons.filter(match), ex = practice.filter(match);
+    return { n: ls.length + ex.length, html: (ls.length ? '<h4>Tài liệu học</h4>' + ls.map(lessonCard).join('') : '') + (ex.length ? '<h4>Đề luyện tập</h4>' + ex.map(card).join('') : '') || '<p class="muted">Chưa có nội dung.</p>' };
+  };
+  const fold = (key, title, match) => { const c = content(match); return `<details data-key="${key}" ${opened.has(key) ? 'open' : ''}><summary>${title} <span class="muted">(${c.n})</span></summary>${c.html}</details>`; };
+  const known = x => PROGRAMS.some(p => p[0] === x.program) && GRADES.includes(x.grade);
+  const groups = PROGRAMS.map(([p, t]) => `<h3>${t}</h3>` + GRADES.map(g => fold(p + g, 'Khối ' + g, x => x.program === p && x.grade === g)).join('')).join('')
+    + (content(x => !known(x)).n ? '<h3>Nội dung khác</h3>' + fold('other', 'Chưa phân loại', x => !known(x)) : '');
   document.body.classList.add('home');
   app.innerHTML = `<div class="hero"><a class="teacher" href="/admin.html">Giáo viên</a>
       <img src="/logo.svg" alt="Logo"><h1>Thi trắc nghiệm online</h1>
@@ -19,23 +35,29 @@ async function home() {
       <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><p class="err" id="err"></p></div>
     <div class="columns">
       <section class="side exam"><h2>📝 Thi, kiểm tra</h2>${list('exam')}</section>
-      <section class="side practice"><h2>📚 Ôn tập</h2><h3>Tài liệu học</h3>${h.lessons.map(l => `
-        <div class="card item"><b>${esc(l.title)}</b><div class="muted">${esc([l.subject, l.classes.length ? 'Lớp ' + l.classes.join(', ') : ''].filter(Boolean).join(' · '))}</div>
-        <button data-lesson="${l.id}">Xem bài</button></div>`).join('') || '<p class="muted">Chưa có tài liệu.</p>'}
-        <h3>Đề luyện tập</h3>${list('practice')}</section></div>`;
+      <section class="side practice"><h2>📚 Ôn tập</h2><p class="muted">Nhập họ tên và lớp ở trên trước khi mở bài.</p>${groups}</section></div>`;
+  for (const k of Object.keys(me)) { const i = $('#' + k); i.value = me[k]; i.oninput = () => me[k] = i.value; }
+  if (me.code) $('#codeBox').classList.remove('hide');
+  app.querySelectorAll('details').forEach(d => d.ontoggle = () => d.open ? opened.add(d.dataset.key) : opened.delete(d.dataset.key));
   app.querySelectorAll('button[data-lesson]').forEach(b => b.onclick = () => openLesson(b.dataset.lesson));
   app.querySelectorAll('button[data-id]').forEach(b => b.onclick = () => start(b));
 }
 
 async function openLesson(id) {
+  const err = $('#err'); err.textContent = '';
+  const fail = m => { err.textContent = m; err.scrollIntoView({ block: 'center' }); };
+  if (!me.name.trim() || !me.cls.trim()) return fail('Em hãy nhập họ tên và lớp để xem bài.');
   try {
-    const { lesson } = await api('lesson', { id });
+    const { lesson } = await api('lesson', { id, ...me });
     document.body.classList.remove('home');
     $('#title').textContent = 'Ôn tập';
     app.innerHTML = '<button class="alt" id="back">← Về trang chủ</button>' + lessonView(lesson);
     mathify(app); scrollTo(0, 0);
     $('#back').onclick = () => { $('#title').textContent = 'Thi trắc nghiệm online'; home(); };
-  } catch (e) { alert(e.message); }
+  } catch (e) {
+    if (e.message !== 'NEED_CODE') return fail(e.message);
+    $('#codeBox').classList.remove('hide'); fail('Em nhập thêm mã học sinh rồi bấm lại.');
+  }
 }
 
 // Điện thoại, máy tính bảng không chia sẻ được màn hình (iPad đời mới tự nhận là máy Mac)
