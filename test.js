@@ -260,3 +260,12 @@ const aid = await call('lesson', { id: ai.id, name: 'Nguyễn Văn An', cls: '12
 assert.equal(aid.lesson.slides.length, 2); assert.equal(aid.lesson.quiz, undefined); assert.ok(aid.waitLeft > 0);
 assert.equal((await call('practice', { ticket: aid.ticket })).code, 400, 'chưa đủ thời gian học thì chưa làm trắc nghiệm');
 console.log('KIỂM TRA HỌC AI ĐẠT');
+
+// Bài giảng trình chiếu nhúng
+const { token: t12 } = await call('login', { password: 'matkhauthu1' });
+const em = await call('saveLesson', { token: t12, lesson: { title: 'AI 2', topic: 'ai', embed: 'https://view.officeapps.live.com/op/embed.aspx?src=x', embedRaw: 'bai1.pptx', quiz: q5.questions, readMinutes: 1, published: true } });
+const emd = await call('lesson', { id: em.id, name: 'Nguyễn Văn An', cls: '12A1' });
+assert.ok(emd.lesson.embed.startsWith('https://view.officeapps')); assert.equal((await call('home')).lessons.find(l => l.id === em.id).deck, true);
+const bad = await call('saveLesson', { token: t12, lesson: { title: 'AI 3', topic: 'ai', embed: 'javascript:alert(1)', published: true } });
+assert.equal((await call('lesson', { id: bad.id, name: 'Nguyễn Văn An', cls: '12A1' })).lesson.embed, '');
+console.log('KIỂM TRA BÀI GIẢNG NHÚNG ĐẠT');

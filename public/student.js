@@ -28,7 +28,7 @@ async function home() {
     return { n: ls.length + ex.length, html: (ls.length ? '<h4>Tài liệu học</h4>' + ls.map(lessonCard).join('') : '') + (ex.length ? '<h4>Đề luyện tập</h4>' + ex.map(card).join('') : '') || '<p class="muted">Chưa có nội dung.</p>' };
   };
   const known = x => PROGRAMS.some(p => p[0] === x.program) && GRADES.includes(x.grade);
-  const mini = l => `<button class="row" data-lesson="${l.id}"><span class="ico">${l.topic === 'ai' ? '🤖' : '📖'}</span><span><b>${esc(l.title)}</b><small>${l.slideCount ? `🎞 ${l.slideCount} slide · ` : ''}${l.count ? `📝 ${l.count} câu luyện tập${l.readMinutes ? ` · đọc ${l.readMinutes} phút để mở` : ''}` : 'Tài liệu'}${l.subject ? ' · ' + esc(l.subject) : ''}</small></span></button>`;
+  const mini = l => `<button class="row" data-lesson="${l.id}"><span class="ico">${l.topic === 'ai' ? '🤖' : '📖'}</span><span><b>${esc(l.title)}</b><small>${l.deck ? '🎞 Bài giảng trình chiếu · ' : l.slideCount ? `🎞 ${l.slideCount} slide · ` : ''}${l.count ? `📝 ${l.count} câu luyện tập${l.readMinutes ? ` · đọc ${l.readMinutes} phút để mở` : ''}` : 'Tài liệu'}${l.subject ? ' · ' + esc(l.subject) : ''}</small></span></button>`;
   const miniEx = e => `<button class="row" data-id="${e.id}" data-title="${esc(e.title)}" data-mon="" data-phone="1"><span class="ico">🧩</span><span><b>${esc(e.title)}</b><small>Đề luyện tập · ${e.count} câu</small></span></button>`;
   const grade = (title, sub, match, cls = '') => {
     const ls = h.lessons.filter(match), ex = practice.filter(match), n = ls.length + ex.length;

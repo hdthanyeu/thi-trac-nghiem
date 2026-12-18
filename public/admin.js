@@ -356,8 +356,14 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
   app.innerHTML = `<div class="card"><h2>${x.id ? 'Sửa tài liệu' : 'Thêm tài liệu ôn tập'}</h2><div class="grid">
     <label>Tên bài<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" value="${esc(x.subject || '')}"></label>
     <label>Mục hiển thị cho học sinh<select id="topic"><option value="">Ôn tập (theo chương trình, khối)</option><option value="ai" ${x.topic === 'ai' ? 'selected' : ''}>🤖 Học AI</option></select></label>${groupSelects(x)}</div>
-    <div class="card"><h3>Bài giảng PowerPoint (.pptx)</h3><p class="muted">Tải tệp PowerPoint: hệ thống lấy chữ và hình ảnh của từng slide để học sinh xem lần lượt. Học sinh học đủ số phút bên dưới thì mới làm được phần trắc nghiệm. Hiệu ứng, âm thanh, video trong slide không được đưa vào.</p>
-    <input type="file" id="pptx" accept=".pptx"><p id="pinfo"></p><button class="alt" id="pdrop">Bỏ bài giảng PowerPoint</button></div>
+    <div class="card"><h3>🎞 Bài giảng trình chiếu (PowerPoint .ppt / .pptx)</h3>
+    <p class="muted">Bài giảng được chiếu <b>đúng như tệp gốc</b> (giữ hiệu ứng, chuyển slide, âm thanh) bằng PowerPoint trực tuyến. Có 3 cách, chỉ cần làm một:<br>
+    <b>1. Tệp nằm trên trang web này:</b> vào GitHub → thư mục <code>public/bai-giang</code> → Add file → Upload files (tải tệp .ppt/.pptx lên, tên tệp không dấu, không dấu cách), rồi gõ <b>tên tệp</b> vào ô dưới, ví dụ <code>bai1.pptx</code>.<br>
+    <b>2. Liên kết Google Trình chiếu:</b> mở bài trong Google Slides → Tệp → Chia sẻ → "Bất kỳ ai có đường liên kết đều xem được" → dán liên kết.<br>
+    <b>3. OneDrive / PowerPoint trực tuyến:</b> Tệp → Chia sẻ → Nhúng → dán đường link (hoặc cả đoạn mã nhúng).</p>
+    <label>Tên tệp hoặc liên kết bài giảng<input id="embed" value="${esc(x.embedRaw || x.embed || '')}" placeholder="bai1.pptx   hoặc   https://docs.google.com/presentation/d/…"></label><p id="einfo" class="muted"></p>
+    <details><summary>Cách dự phòng: tải .pptx để lấy chữ và hình (mất hiệu ứng)</summary>
+    <input type="file" id="pptx" accept=".pptx"><p id="pinfo"></p><button class="alt" id="pdrop">Bỏ phần chữ và hình đã lấy</button></details></div>
     <p><b>Dành cho lớp</b> (chỉ để ghi chú)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
     <div class="card"><h3>Tải nguyên tệp ôn tập (Word .docx)</h3><p class="muted">Tệp gồm <b>phần kiến thức</b> rồi đến <b>phần luyện tập</b> (bắt đầu bằng "PHẦN B" hoặc "LUYỆN TẬP"). Đáp án: gạch chân chữ cái đầu. Giải thích: thêm dòng "Giải thích: ..." ngay dưới các phương án.</p>
     <input type="file" id="whole" accept=".docx"><p id="info"></p><button class="alt" id="drop">Bỏ tệp đã tải</button>
@@ -370,7 +376,7 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     <button class="alt" id="prev">Xem trước</button><button id="save">Lưu tài liệu</button></div><div id="preview"></div>`;
   const read = () => ({ id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, text: $('#text').value,
     classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), published: $('#pub').checked,
-    html, quiz, points, slides, topic: $('#topic').value, readMinutes: $('#mins').value, shuffle: $('#mix').checked,
+    html, quiz, points, slides, embed: embedUrl($('#embed').value), embedRaw: $('#embed').value.trim(), topic: $('#topic').value, readMinutes: $('#mins').value, shuffle: $('#mix').checked,
     videos: $('#videos').value.split(/\s+/).filter(Boolean),
     images: Object.fromEntries(Object.entries(images).filter(([k]) => ($('#text').value + html + JSON.stringify(quiz) + JSON.stringify(slides)).includes(`[[img:${k}]]`))) });
   const info = () => {
@@ -380,6 +386,8 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
   const pinfo = () => { $('#pinfo').innerHTML = slides.length ? `<b>Đã có bài giảng ${slides.length} slide.</b> Bấm "Xem trước" để kiểm tra.` : ''; $('#pdrop').classList.toggle('hide', !slides.length); };
   const topicUi = () => ['program', 'grade'].forEach(id => $('#' + id).parentElement.classList.toggle('hide', $('#topic').value === 'ai'));
   $('#topic').onchange = topicUi; topicUi(); pinfo();
+  $('#embed').oninput = () => { const u = embedUrl($('#embed').value); $('#einfo').textContent = u ? '✓ Sẽ chiếu: ' + u.slice(0, 110) + (u.length > 110 ? '…' : '') : ''; };
+  $('#embed').oninput();
   $('#pptx').onchange = guard(async e => {
     const f = e.target.files[0]; if (!f) return;
     $('#pinfo').textContent = 'Đang đọc bài giảng…';

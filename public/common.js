@@ -84,11 +84,27 @@ function videoView(url) {
   return /^https:\/\//.test(url) ? `<p><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></p>` : '';
 }
 // Bài giảng PowerPoint: xem từng slide, nút Trước/Tiếp, phím mũi tên, toàn màn hình
-const deckView = l => !l.slides?.length ? '' : `<div class="deck" tabindex="0"><div class="dbar"><b class="dcount">1 / ${l.slides.length}</b><div class="dprog"><i></i></div></div>
+// Chuyển liên kết giáo viên dán thành địa chỉ nhúng. Tệp .ppt/.pptx công khai được chiếu bằng PowerPoint trực tuyến nên giữ nguyên hiệu ứng.
+function embedUrl(raw) {
+  let u = String(raw || '').trim();
+  const fr = /<iframe[^>]*\ssrc=["']([^"']+)["']/i.exec(u); if (fr) u = fr[1].replace(/&amp;/g, '&');
+  if (!u) return '';
+  if (!/^https?:\/\//i.test(u)) u = location.origin + '/bai-giang/' + encodeURIComponent(u.replace(/^\/?(bai-giang\/)?/, ''));
+  u = u.replace(/^http:/i, 'https:');
+  let g;
+  if ((g = /^(https:\/\/docs\.google\.com\/presentation\/d\/(?:e\/)?[\w-]+)\/(?:pub|edit|view|preview|embed)?/.exec(u)))
+    return g[1] + '/' + (/\/d\/e\//.test(u) ? 'embed' : 'embed') + '?start=false&loop=false&delayms=3000';
+  if (/\.pptx?($|[?#])/i.test(u) && !/officeapps\.live\.com/.test(u)) return 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(u);
+  return u;
+}
+const embedView = l => `<div class="deck embedded"><div class="eframe"><iframe src="${esc(l.embed)}" allowfullscreen allow="fullscreen" loading="lazy" title="Bài giảng"></iframe></div>
+  <div class="dctl"><button type="button" class="alt dfull">⛶ Toàn màn hình</button><a class="btnlink" href="${esc(l.embed)}" target="_blank" rel="noopener">↗ Mở ở cửa sổ mới</a></div></div>`;
+const deckView = l => l.embed ? embedView(l) : !l.slides?.length ? '' : `<div class="deck" tabindex="0"><div class="dbar"><b class="dcount">1 / ${l.slides.length}</b><div class="dprog"><i></i></div></div>
   <div class="stage">${l.slides.map((s, i) => `<section class="slide${i ? '' : ' on'}">${s.title ? `<h3>${esc(s.title)}</h3>` : ''}<div class="sbody">${rich(s.body, l.images)}</div></section>`).join('')}</div>
   <div class="dctl"><button type="button" class="alt dprev">← Slide trước</button><button type="button" class="alt dfull">⛶ Toàn màn hình</button><button type="button" class="dnext">Slide tiếp →</button></div></div>`;
 function initDeck(root) {
-  root.querySelectorAll('.deck').forEach(d => {
+  root.querySelectorAll('.deck.embedded').forEach(d => { d.querySelector('.dfull').onclick = () => document.fullscreenElement ? document.exitFullscreen() : d.requestFullscreen?.(); });
+  root.querySelectorAll('.deck:not(.embedded)').forEach(d => {
     const sl = [...d.querySelectorAll('.slide')]; let i = 0;
     const show = n => { i = Math.min(Math.max(n, 0), sl.length - 1); sl.forEach((s, k) => s.classList.toggle('on', k === i));
       d.querySelector('.dcount').textContent = `${i + 1} / ${sl.length}`; d.querySelector('.dprog i').style.width = ((i + 1) / sl.length * 100) + '%';

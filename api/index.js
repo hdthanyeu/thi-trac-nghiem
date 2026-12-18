@@ -358,15 +358,16 @@ const admin = {
     quiz.forEach((q, i) => need(validQuestion(q), 'Câu luyện tập ' + (i + 1) + ' chưa hợp lệ.'));
     const p = (v, d) => Number(v) > 0 ? Number(v) : d;
     // Bài giảng PowerPoint: mỗi slide gồm tiêu đề và nội dung chữ (hình nằm trong images)
+    const embed = /^https:\/\/[^\s"'<>]{4,900}$/.test(String(l.embed || '').trim()) ? String(l.embed).trim() : '';
     const slides = (Array.isArray(l.slides) ? l.slides : []).slice(0, 120).map(s => ({ title: String(s?.title || '').slice(0, 200), body: String(s?.body || '').slice(0, 6000) }));
-    const body = JSON.stringify({ slides, text: String(l.text || ''), html: String(l.html || ''), images: l.images || {},
+    const body = JSON.stringify({ embed, embedRaw: String(l.embedRaw || '').slice(0, 1200), slides, text: String(l.text || ''), html: String(l.html || ''), images: l.images || {},
       videos: (l.videos || []).map(v => String(v).trim()).filter(v => /^https:\/\//.test(v)).slice(0, 30),
       quiz, shuffle: l.shuffle !== false, points: { mc: p(l.points?.mc, .25), tf: p(l.points?.tf, 1), sa: p(l.points?.sa, .25) } });
     need(body.length <= 900000, 'Tài liệu quá nặng. Hãy bớt ảnh hoặc tách thành nhiều bài.');
     const old = l.id ? await getH('lessons', String(l.id)) : null;
     const meta = { id: old?.id || randomUUID().slice(0, 8), createdAt: old?.createdAt || Date.now(), title: String(l.title).trim().slice(0, 150),
       subject: String(l.subject || '').slice(0, 50), ...groupOf(l), classes: (l.classes || []).map(String), published: !!l.published,
-      topic: l.topic === 'ai' ? 'ai' : '', slideCount: slides.length, count: quiz.length, readMinutes: Math.min(Math.max(Number(l.readMinutes) || 0, 0), 180), updatedAt: Date.now() };
+      topic: l.topic === 'ai' ? 'ai' : '', slideCount: slides.length, deck: !!embed, count: quiz.length, readMinutes: Math.min(Math.max(Number(l.readMinutes) || 0, 0), 180), updatedAt: Date.now() };
     await redis('SET', 'lesson:' + meta.id, body);
     await setH('lessons', meta.id, meta);
     return { id: meta.id };
