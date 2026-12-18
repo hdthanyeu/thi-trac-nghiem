@@ -220,3 +220,17 @@ body.home .hero h1:after{content:"";display:block}
 button.green{background:linear-gradient(90deg,#059669,#10b981)}
 
 .foot{grid-template-columns:1fr;justify-items:center}.fbrand{justify-content:center}
+
+/* Bài giảng PowerPoint */
+.deck{margin:10px 0 14px;border-radius:16px;background:#0f172a;padding:12px;outline:none;box-shadow:0 10px 30px #0004}
+.deck:fullscreen{display:flex;flex-direction:column;border-radius:0;padding:18px}.deck:fullscreen .stage{flex:1;min-height:0}
+.dbar{display:flex;align-items:center;gap:12px;color:#e2e8f0;margin-bottom:10px}.dprog{flex:1;height:6px;background:#334155;border-radius:9px;overflow:hidden}
+.dprog i{display:block;height:100%;width:0;background:linear-gradient(90deg,#38bdf8,#a78bfa);transition:width .25s}
+.stage{background:linear-gradient(160deg,#fff,#eef2ff);border-radius:12px;min-height:340px;padding:28px 34px;color:#0f172a;overflow:auto}
+.deck:fullscreen .stage{font-size:1.25em}
+.slide{display:none}.slide.on{display:block;animation:hien2 .2s ease-out}
+.slide h3{margin:0 0 14px;padding-bottom:10px;border-bottom:3px solid #6366f1;color:#1e3a8a;font-size:1.6em}
+.sbody{white-space:pre-wrap;line-height:1.7;font-size:1.1em}.sbody img{display:block;max-width:100%;max-height:420px;margin:12px auto;border-radius:8px}
+.dctl{display:flex;gap:10px;justify-content:center;margin-top:12px}.dctl button{margin:0}.dctl button:disabled{opacity:.4}
+@media(max-width:640px){.stage{padding:18px;min-height:260px}.dctl button{padding:10px 12px;font-size:14px}}
+.mcol.p2 h4:before{content:"🤖 "}

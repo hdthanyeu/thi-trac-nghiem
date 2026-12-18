@@ -83,7 +83,23 @@ function videoView(url) {
   if (/^https:\/\/[^\s"']+\.(mp4|webm)(\?[^\s"']*)?$/i.test(url)) return `<video class="video-file" controls preload="metadata" src="${esc(url)}"></video>`;
   return /^https:\/\//.test(url) ? `<p><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></p>` : '';
 }
-const lessonView = l => `<div class="card"><h2>${esc(l.title)}</h2>${l.subject ? `<p class="muted">${esc(l.subject)}</p>` : ''}
+// Bài giảng PowerPoint: xem từng slide, nút Trước/Tiếp, phím mũi tên, toàn màn hình
+const deckView = l => !l.slides?.length ? '' : `<div class="deck" tabindex="0"><div class="dbar"><b class="dcount">1 / ${l.slides.length}</b><div class="dprog"><i></i></div></div>
+  <div class="stage">${l.slides.map((s, i) => `<section class="slide${i ? '' : ' on'}">${s.title ? `<h3>${esc(s.title)}</h3>` : ''}<div class="sbody">${rich(s.body, l.images)}</div></section>`).join('')}</div>
+  <div class="dctl"><button type="button" class="alt dprev">← Slide trước</button><button type="button" class="alt dfull">⛶ Toàn màn hình</button><button type="button" class="dnext">Slide tiếp →</button></div></div>`;
+function initDeck(root) {
+  root.querySelectorAll('.deck').forEach(d => {
+    const sl = [...d.querySelectorAll('.slide')]; let i = 0;
+    const show = n => { i = Math.min(Math.max(n, 0), sl.length - 1); sl.forEach((s, k) => s.classList.toggle('on', k === i));
+      d.querySelector('.dcount').textContent = `${i + 1} / ${sl.length}`; d.querySelector('.dprog i').style.width = ((i + 1) / sl.length * 100) + '%';
+      d.querySelector('.dprev').disabled = i === 0; d.querySelector('.dnext').disabled = i === sl.length - 1; mathify(sl[i]); };
+    d.querySelector('.dprev').onclick = () => show(i - 1); d.querySelector('.dnext').onclick = () => show(i + 1);
+    d.querySelector('.dfull').onclick = () => document.fullscreenElement ? document.exitFullscreen() : d.requestFullscreen?.();
+    d.onkeydown = e => { if (e.key === 'ArrowRight' || e.key === 'PageDown') { show(i + 1); e.preventDefault(); } if (e.key === 'ArrowLeft' || e.key === 'PageUp') { show(i - 1); e.preventDefault(); } };
+    show(0);
+  });
+}
+const lessonView = l => `<div class="card"><h2>${esc(l.title)}</h2>${l.subject ? `<p class="muted">${esc(l.subject)}</p>` : ''}${deckView(l)}
   <div class="lesson word">${cleanHtml(l.html, l.images)}</div><div class="lesson">${rich(l.text, l.images)}</div>${(l.videos || []).map(videoView).join('')}</div>`;
 
 const PROGRAMS = [['chuyen', 'Chương trình chuyên'], ['coban', 'Chương trình cốt lõi (cơ bản)']];

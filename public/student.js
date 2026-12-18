@@ -28,7 +28,7 @@ async function home() {
     return { n: ls.length + ex.length, html: (ls.length ? '<h4>Tài liệu học</h4>' + ls.map(lessonCard).join('') : '') + (ex.length ? '<h4>Đề luyện tập</h4>' + ex.map(card).join('') : '') || '<p class="muted">Chưa có nội dung.</p>' };
   };
   const known = x => PROGRAMS.some(p => p[0] === x.program) && GRADES.includes(x.grade);
-  const mini = l => `<button class="row" data-lesson="${l.id}"><span class="ico">📖</span><span><b>${esc(l.title)}</b><small>${l.count ? `📝 ${l.count} câu luyện tập${l.readMinutes ? ` · đọc ${l.readMinutes} phút để mở` : ''}` : 'Tài liệu'}${l.subject ? ' · ' + esc(l.subject) : ''}</small></span></button>`;
+  const mini = l => `<button class="row" data-lesson="${l.id}"><span class="ico">${l.topic === 'ai' ? '🤖' : '📖'}</span><span><b>${esc(l.title)}</b><small>${l.slideCount ? `🎞 ${l.slideCount} slide · ` : ''}${l.count ? `📝 ${l.count} câu luyện tập${l.readMinutes ? ` · đọc ${l.readMinutes} phút để mở` : ''}` : 'Tài liệu'}${l.subject ? ' · ' + esc(l.subject) : ''}</small></span></button>`;
   const miniEx = e => `<button class="row" data-id="${e.id}" data-title="${esc(e.title)}" data-mon="" data-phone="1"><span class="ico">🧩</span><span><b>${esc(e.title)}</b><small>Đề luyện tập · ${e.count} câu</small></span></button>`;
   const grade = (title, sub, match, cls = '') => {
     const ls = h.lessons.filter(match), ex = practice.filter(match), n = ls.length + ex.length;
@@ -41,7 +41,8 @@ async function home() {
     <small>${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}</small>
     <small>${e.closed ? 'Đã đóng · bấm để xem điểm và đáp án' : e.waiting ? (e.opensAt ? 'Phòng chờ · bắt đầu lúc ' + new Date(e.opensAt).toLocaleString('vi') : 'Phòng chờ · chờ giáo viên cho bắt đầu') : 'Đang mở · bấm để vào thi / xem kết quả'}${e.monitor ? ' · giám sát màn hình' : ''}</small></span></button>`;
   // Thanh điều hướng: mục lớn → bảng menu chia theo chương trình và khối
-  const lessonItems = match => h.lessons.filter(match).map(mini).join('') + practice.filter(match).map(miniEx).join('');
+  const normal = h.lessons.filter(l => l.topic !== 'ai'), aiLessons = h.lessons.filter(l => l.topic === 'ai');
+  const lessonItems = match => normal.filter(match).map(mini).join('') + practice.filter(match).map(miniEx).join('');
   const mega = (items, other) => {
     const col = (cls, title, rows) => `<div class="mcol ${cls}"><h4>${title}</h4>${rows}</div>`;
     const cols = PROGRAMS.map(([p, t], i) => col('p' + i, t, GRADES.map(g => {
@@ -55,7 +56,8 @@ async function home() {
   const count = (list, match) => list.filter(match).length;
   const navItem = (ico, title, n, body) => `<div class="ni"><button class="nt" type="button">${ico} ${title}<span class="nb">${n}</span><i>▾</i></button>${body}</div>`;
   const nav = `<nav class="mainnav">${navItem('📝', 'Thi, kiểm tra', tests.length, mega(m => tests.filter(m).map(testRow).join('')))}
-    ${navItem('📚', 'Ôn tập', h.lessons.length + practice.length, mega(lessonItems))}</nav>`;
+    ${navItem('📚', 'Ôn tập', normal.length + practice.length, mega(lessonItems))}
+    ${navItem('🤖', 'Học AI', aiLessons.length, `<div class="mega"><div class="mcol p2"><h4>Bài giảng Trí tuệ nhân tạo</h4>${aiLessons.map(mini).join('') || '<p class="none">Sắp có bài giảng.</p>'}</div></div>`)}</nav>`;
   const open = tests.filter(e => !e.closed);
   const quick = `<div class="quick"><section><h3>📝 Đề thi đang mở</h3>${open.map(testRow).join('') || '<p class="none">Hiện chưa có đề thi nào đang mở.</p>'}</section>
     <section><h3>📚 Tài liệu ôn tập mới</h3>${h.lessons.slice(0, 5).map(mini).join('') || '<p class="none">Chưa có tài liệu.</p>'}</section></div>`;
@@ -115,16 +117,16 @@ function showLesson(d) {
   const { lesson, ticket } = d;
   let left = d.waitLeft, tickCount = 0, busy = false;
   document.body.classList.remove('home');
-  $('#title').textContent = 'Ôn tập';
+  $('#title').textContent = lesson.topic === 'ai' ? 'Học AI' : 'Ôn tập';
   app.innerHTML = '<button class="alt" id="back">← Về trang chủ</button>' + lessonView(lesson) +
     (lesson.count ? `<div class="card readbar"><h3>Luyện tập (${lesson.count} câu, làm không giới hạn số lần)</h3><p class="muted" id="wait"></p><button id="go">Làm bài luyện tập</button></div>` : '');
-  mathify(app); scrollTo(0, 0);
+  initDeck(app); mathify(app); scrollTo(0, 0);
   $('#back').onclick = leaveLesson;
   const paint = () => {
     if (!lesson.count) return;
     $('#go').disabled = left > 0;
     $('.readbar').classList.toggle('waiting', left > 0);
-    $('#wait').textContent = left > 0 ? `⏳ Em đọc lý thuyết thêm ${Math.floor(left / 60)} phút ${left % 60} giây nữa để mở phần luyện tập.` : '✅ Em đã có thể làm bài.';
+    $('#wait').textContent = left > 0 ? `⏳ Em ${lesson.slides?.length ? 'học bài giảng' : 'đọc lý thuyết'} thêm ${Math.floor(left / 60)} phút ${left % 60} giây nữa để mở phần luyện tập.` : '✅ Em đã có thể làm bài.';
   };
   const sync = async () => {
     if (busy) return;

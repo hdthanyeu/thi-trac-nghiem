@@ -70,12 +70,70 @@ d) $f(3) = 0$
 Câu 3. Tính $f(5)$ với $f(x) = 2x + 1$.
 Đáp án: 11`;
 
-async function shrink(src) {
+async function shrink(src, width = 700, quality = .75) {
   const img = new Image(); img.src = src; await img.decode();
-  const k = Math.min(1, 700 / img.width), c = document.createElement('canvas');
+  const k = Math.min(1, width / img.width), c = document.createElement('canvas');
   c.width = img.width * k; c.height = img.height * k;
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', .75);
+  return c.toDataURL('image/jpeg', quality);
+}
+
+// Đọc tệp PowerPoint (.pptx): lấy chữ và hình ảnh của từng slide theo đúng thứ tự
+const loadScript = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Không tải được thư viện đọc PowerPoint. Kiểm tra kết nối mạng.')); document.head.append(s); });
+async function readPptx(file, images) {
+  if (!window.JSZip) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  const xml = async p => { const f = zip.file(p); return f ? new DOMParser().parseFromString(await f.async('string'), 'application/xml') : null; };
+  const at = (base, t) => new URL(t, 'http://x/' + base).pathname.slice(1);
+  const relOf = doc => Object.fromEntries(doc ? [...doc.getElementsByTagName('Relationship')].map(r => [r.getAttribute('Id'), r.getAttribute('Target')]) : []);
+  const pres = await xml('ppt/presentation.xml'), prel = relOf(await xml('ppt/_rels/presentation.xml.rels'));
+  if (!pres) throw new Error('Tệp không phải PowerPoint (.pptx).');
+  const files = [...pres.getElementsByTagName('p:sldId')].map(n => prel[n.getAttribute('r:id')]).filter(Boolean).map(t => at('ppt/', t));
+  if (!files.length) throw new Error('Không tìm thấy slide nào trong tệp.');
+  const txt = n => [...n.getElementsByTagName('a:t')].map(t => t.textContent).join('');
+  const build = async (width, quality) => {
+    for (const k of Object.keys(images)) if (/^s\d+_/.test(k)) delete images[k];
+    const slides = [], skipped = [];
+    for (let i = 0; i < files.length; i++) {
+      const doc = await xml(files[i]); if (!doc) continue;
+      const dir = files[i].replace(/[^/]+$/, ''), rels = relOf(await xml(dir + '_rels/' + files[i].split('/').pop() + '.rels'));
+      let title = '', lines = [], n = 0;
+      const walk = async node => {
+        for (const c of node.children) {
+          const nm = c.nodeName;
+          if (nm === 'p:grpSp') await walk(c);
+          else if (nm === 'p:sp') {
+            const ph = c.getElementsByTagName('p:ph')[0], type = ph?.getAttribute('type') || '';
+            const paras = [...c.getElementsByTagName('a:p')].map(p => {
+              const t = [...p.childNodes].map(x => x.nodeName === 'a:br' ? '\n' : /^a:(r|fld)$/.test(x.nodeName) ? txt(x) : '').join('').trim();
+              return { t, lvl: Number(p.getElementsByTagName('a:pPr')[0]?.getAttribute('lvl') || 0), nobullet: !!p.getElementsByTagName('a:buNone')[0] };
+            }).filter(p => p.t);
+            if (/^(title|ctrTitle)$/.test(type)) title = title || paras.map(p => p.t).join(' ');
+            else for (const p of paras) lines.push('  '.repeat(p.lvl) + (ph && type !== 'subTitle' && !p.nobullet ? '• ' : '') + p.t);
+          } else if (nm === 'p:graphicFrame') {
+            for (const r of c.getElementsByTagName('a:tr')) lines.push([...r.getElementsByTagName('a:tc')].map(txt).join('  |  '));
+          } else if (nm === 'p:pic') {
+            const t = rels[c.getElementsByTagName('a:blip')[0]?.getAttribute('r:embed')], f = t && zip.file(at(dir, t));
+            if (!f) continue;
+            if (!/\.(png|jpe?g|gif|bmp|webp)$/i.test(f.name)) { skipped.push(i + 1); continue; }
+            const url = URL.createObjectURL(await f.async('blob')), key = `s${i + 1}_${++n}`;
+            try { images[key] = await shrink(url, width, quality); lines.push(`[[img:${key}]]`); } catch { skipped.push(i + 1); } finally { URL.revokeObjectURL(url); }
+          }
+        }
+      };
+      await walk(doc.getElementsByTagName('p:spTree')[0]);
+      slides.push({ title, body: lines.join('\n') });
+    }
+    return { slides, skipped };
+  };
+  // Tệp lưu tối đa khoảng 900 KB: thu nhỏ dần hình cho đến khi vừa
+  let res;
+  for (const [w, q] of [[900, .72], [700, .65], [520, .55], [400, .45]]) {
+    res = await build(w, q);
+    if (JSON.stringify(images).length + JSON.stringify(res.slides).length < 760000) break;
+  }
+  res.big = JSON.stringify(images).length + JSON.stringify(res.slides).length >= 760000;
+  return res;
 }
 
 async function docxDom(file, images) {
@@ -280,8 +338,8 @@ async function results(id) {
 async function lessons() {
   await load();
   const { lessons: list } = await call('lessons');
-  app.innerHTML = '<button id="new">+ Thêm tài liệu</button><button class="alt" id="stat">📊 Thống kê học tập</button>' + (list.map(l => `<div class="card"><b>${esc(l.title)}</b>
-    <div class="muted">${esc(groupName(l))} · ${esc(l.subject)} · ${l.published ? '🟢 Học sinh đang xem được' : '⚪ Đang ẩn'}</div>
+  app.innerHTML = '<button id="new">+ Thêm tài liệu</button><button class="alt" id="stat">📊 Thống kê học tập</button>' + (list.map(l => `<div class="card"><b>${l.topic === 'ai' ? '🤖 ' : ''}${esc(l.title)}</b>
+    <div class="muted">${l.topic === 'ai' ? 'Học AI' : esc(groupName(l))}${l.slideCount ? ' · 🎞 ' + l.slideCount + ' slide' : ''} · ${esc(l.subject)} · ${l.published ? '🟢 Học sinh đang xem được' : '⚪ Đang ẩn'}</div>
     <div data-id="${l.id}"><button data-a="edit" class="alt">Sửa</button><button data-a="del" class="red">Xoá</button></div></div>`).join('') || '<p class="muted">Chưa có tài liệu nào.</p>');
   $('#new').onclick = () => editLesson();
   $('#stat').onclick = guard(lessonStats);
@@ -294,9 +352,12 @@ async function lessons() {
 
 function editLesson(x = { published: true, classes: [], images: {}, videos: [], text: '' }) {
   const images = { ...x.images };
-  let html = x.html || '', quiz = x.quiz || [], points = x.points, errors = [];
+  let html = x.html || '', quiz = x.quiz || [], points = x.points, errors = [], slides = x.slides || [];
   app.innerHTML = `<div class="card"><h2>${x.id ? 'Sửa tài liệu' : 'Thêm tài liệu ôn tập'}</h2><div class="grid">
-    <label>Tên bài<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" value="${esc(x.subject || '')}"></label>${groupSelects(x)}</div>
+    <label>Tên bài<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" value="${esc(x.subject || '')}"></label>
+    <label>Mục hiển thị cho học sinh<select id="topic"><option value="">Ôn tập (theo chương trình, khối)</option><option value="ai" ${x.topic === 'ai' ? 'selected' : ''}>🤖 Học AI</option></select></label>${groupSelects(x)}</div>
+    <div class="card"><h3>Bài giảng PowerPoint (.pptx)</h3><p class="muted">Tải tệp PowerPoint: hệ thống lấy chữ và hình ảnh của từng slide để học sinh xem lần lượt. Học sinh học đủ số phút bên dưới thì mới làm được phần trắc nghiệm. Hiệu ứng, âm thanh, video trong slide không được đưa vào.</p>
+    <input type="file" id="pptx" accept=".pptx"><p id="pinfo"></p><button class="alt" id="pdrop">Bỏ bài giảng PowerPoint</button></div>
     <p><b>Dành cho lớp</b> (chỉ để ghi chú)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
     <div class="card"><h3>Tải nguyên tệp ôn tập (Word .docx)</h3><p class="muted">Tệp gồm <b>phần kiến thức</b> rồi đến <b>phần luyện tập</b> (bắt đầu bằng "PHẦN B" hoặc "LUYỆN TẬP"). Đáp án: gạch chân chữ cái đầu. Giải thích: thêm dòng "Giải thích: ..." ngay dưới các phương án.</p>
     <input type="file" id="whole" accept=".docx"><p id="info"></p><button class="alt" id="drop">Bỏ tệp đã tải</button>
@@ -309,13 +370,28 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     <button class="alt" id="prev">Xem trước</button><button id="save">Lưu tài liệu</button></div><div id="preview"></div>`;
   const read = () => ({ id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, text: $('#text').value,
     classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), published: $('#pub').checked,
-    html, quiz, points, readMinutes: $('#mins').value, shuffle: $('#mix').checked,
+    html, quiz, points, slides, topic: $('#topic').value, readMinutes: $('#mins').value, shuffle: $('#mix').checked,
     videos: $('#videos').value.split(/\s+/).filter(Boolean),
-    images: Object.fromEntries(Object.entries(images).filter(([k]) => ($('#text').value + html + JSON.stringify(quiz)).includes(`[[img:${k}]]`))) });
+    images: Object.fromEntries(Object.entries(images).filter(([k]) => ($('#text').value + html + JSON.stringify(quiz) + JSON.stringify(slides)).includes(`[[img:${k}]]`))) });
   const info = () => {
     $('#info').innerHTML = html || quiz.length ? `<b>Đã có phần kiến thức và ${quiz.length} câu luyện tập</b> (${quiz.filter(q => q.explain || q.items?.some(i => i.ex)).length} câu có giải thích). Bấm "Xem trước" để kiểm tra.${errors.map(m => `<span class="err"><br>Bỏ qua: ${esc(m)}</span>`).join('')}` : '';
     $('#drop').classList.toggle('hide', !html && !quiz.length);
   };
+  const pinfo = () => { $('#pinfo').innerHTML = slides.length ? `<b>Đã có bài giảng ${slides.length} slide.</b> Bấm "Xem trước" để kiểm tra.` : ''; $('#pdrop').classList.toggle('hide', !slides.length); };
+  const topicUi = () => ['program', 'grade'].forEach(id => $('#' + id).parentElement.classList.toggle('hide', $('#topic').value === 'ai'));
+  $('#topic').onchange = topicUi; topicUi(); pinfo();
+  $('#pptx').onchange = guard(async e => {
+    const f = e.target.files[0]; if (!f) return;
+    $('#pinfo').textContent = 'Đang đọc bài giảng…';
+    const r = await readPptx(f, images); slides = r.slides;
+    if (!$('#title').value) $('#title').value = f.name.replace(/\.pptx$/i, '');
+    if (!$('#mins').value || $('#mins').value === '0') $('#mins').value = 10;
+    e.target.value = ''; pinfo();
+    if (r.skipped.length) $('#pinfo').innerHTML += `<span class="err"><br>Một số hình (định dạng đặc biệt) không đưa vào được ở slide: ${[...new Set(r.skipped)].join(', ')}.</span>`;
+    if (r.big) $('#pinfo').innerHTML += '<span class="err"><br>Bài giảng nhiều hình nên đã thu nhỏ hình mạnh; nếu không lưu được hãy tách thành hai bài.</span>';
+    $('#prev').click();
+  });
+  $('#pdrop').onclick = () => { slides = []; for (const k of Object.keys(images)) if (/^s\d+_/.test(k)) delete images[k]; pinfo(); $('#preview').innerHTML = ''; };
   info();
   $('#whole').onchange = guard(async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -336,7 +412,7 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
   $('#prev').onclick = () => {
     const l = splitLesson(read()), bad = l.videos.filter(v => !v.startsWith('https://'));
     if (bad.length) alert('Đường link phải bắt đầu bằng https:// — ' + bad.join(', '));
-    $('#preview').innerHTML = lessonView(l) + (l.quiz?.length ? '<h3>Phần luyện tập (học sinh chỉ thấy đáp án sau khi nộp)</h3>' + quizView(l.quiz, images) : ''); mathify($('#preview'));
+    $('#preview').innerHTML = lessonView(l) + (l.quiz?.length ? '<h3>Phần luyện tập (học sinh chỉ thấy đáp án sau khi nộp)</h3>' + quizView(l.quiz, images) : ''); initDeck($('#preview')); mathify($('#preview'));
   };
   $('#save').onclick = guard(async () => { await call('saveLesson', { lesson: read() }); await lessons(); });
 }

@@ -250,3 +250,13 @@ assert.equal((await call('start', own)).waiting, true, 'Thi cùng: vào phòng c
 await call('startNow', { token: t10, id: nc.id });
 assert.ok((await call('start', own)).questions);
 console.log('KIỂM TRA NÚT THI LUÔN VÀ THI CÙNG ĐẠT');
+
+// Học AI: bài giảng PowerPoint (slide) + trắc nghiệm
+const { token: t11 } = await call('login', { password: 'matkhauthu1' });
+const ai = await call('saveLesson', { token: t11, lesson: { title: 'AI 1', topic: 'ai', html: '', slides: [{ title: 'AI là gì', body: 'Trí tuệ nhân tạo' }, { title: 'B', body: 'x' }], quiz: q5.questions, readMinutes: 1, published: true } });
+const aih = await call('home');
+assert.equal(aih.lessons.find(l => l.id === ai.id).topic, 'ai'); assert.equal(aih.lessons.find(l => l.id === ai.id).slideCount, 2);
+const aid = await call('lesson', { id: ai.id, name: 'Nguyễn Văn An', cls: '12A1' });
+assert.equal(aid.lesson.slides.length, 2); assert.equal(aid.lesson.quiz, undefined); assert.ok(aid.waitLeft > 0);
+assert.equal((await call('practice', { ticket: aid.ticket })).code, 400, 'chưa đủ thời gian học thì chưa làm trắc nghiệm');
+console.log('KIỂM TRA HỌC AI ĐẠT');
