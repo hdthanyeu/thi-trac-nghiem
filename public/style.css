@@ -169,3 +169,27 @@ body.home .who .err{color:#fca5a5}
 body.home .hero h1{text-transform:uppercase;font-size:clamp(30px,6.5vw,56px);letter-spacing:1px;line-height:1.15}
 body.home .hero{padding-top:14px}
 @media(max-width:640px){.topbar{flex-direction:column;align-items:stretch}.userchip{justify-content:center}}
+
+/* Thanh điều hướng kiểu menu – submenu */
+.mainnav{position:relative;display:flex;gap:4px;margin:6px 0 18px;padding:0 6px;background:linear-gradient(90deg,#1d4ed8,#6d28d9);border-radius:14px;box-shadow:0 10px 30px #0006}
+.ni{display:block}
+.nt{display:flex;align-items:center;gap:8px;margin:0;padding:15px 22px;border-radius:0;background:none!important;color:#fff;font:800 17px/1 inherit;text-transform:uppercase;letter-spacing:.03em;box-shadow:none;cursor:pointer}
+.nt i{font-style:normal;font-size:12px;opacity:.8}
+.nb{background:#fbbf24;color:#1e1b4b;border-radius:99px;padding:2px 8px;font-size:12px;font-weight:800}
+.ni:hover .nt,.ni.open .nt,.ni:focus-within .nt{background:#ffffff2e!important}
+.mega{display:none;position:absolute;left:0;right:0;top:100%;z-index:40;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:0 28px;padding:18px 26px 22px;background:#fff;color:#0f172a;border-radius:0 0 14px 14px;border-top:3px solid #fbbf24;box-shadow:0 24px 50px #000a;max-height:75vh;overflow-y:auto}
+.ni:hover .mega,.ni.open .mega,.ni:focus-within .mega{display:grid;animation:hien2 .15s ease-out}
+@keyframes hien2{from{opacity:0;transform:translateY(-4px)}}
+.mcol h4{margin:0 0 6px;padding-bottom:8px;border-bottom:2px solid #e2e8f0;font-size:15px;text-transform:uppercase;letter-spacing:.05em;color:#1e3a8a}
+.mcol.p0 h4:before{content:"★ ";color:#f59e0b}.mcol.p1 h4:before{content:"● ";color:#10b981}
+.mcol h5{margin:12px 0 2px;font-size:14px;color:#7c3aed;font-weight:800}
+.mcol .none,.quick .none{margin:2px 0 4px;color:#94a3b8;font-size:14px}
+.mega .row{display:flex;align-items:flex-start;gap:8px;width:100%;margin:0;padding:8px 4px;border-radius:0;background:none;color:#0f172a;border-bottom:1px solid #e5e7eb;box-shadow:none;text-align:left}
+.mega .row .ico{font-size:17px}.mega .row b{font-size:15px;font-weight:600}.mega .row small{font-size:12.5px;color:#64748b}
+.mega .row:hover:not(:disabled){background:#eff6ff;color:#1d4ed8;transform:none;box-shadow:none;filter:none}
+.quick{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.quick section{background:#ffffff0f;border:1px solid #ffffff22;border-radius:16px;padding:14px 16px;color:#e2e8f0}
+.quick h3{margin:0 0 8px;color:#fff;font-size:17px}
+.quick .row{display:flex;gap:10px;width:100%;margin:4px 0;padding:10px;border-radius:10px;background:#ffffff12;color:#e2e8f0;box-shadow:none;text-align:left}
+.quick .row b{color:#fff}.quick .row small{color:#94a3b8;display:block}.quick .row:hover:not(:disabled){background:#ffffff26;transform:none;box-shadow:none}
+@media(max-width:760px){.mainnav{flex-direction:column;padding:0}.nt{width:100%;justify-content:space-between}.mega{position:static;border-radius:0 0 14px 14px;max-height:60vh}.quick{grid-template-columns:1fr}}

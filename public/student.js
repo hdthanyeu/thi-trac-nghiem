@@ -40,15 +40,25 @@ async function home() {
   const testRow = e => `<button class="row" data-id="${e.id}" data-title="${esc(e.title)}" data-mon="${e.monitor ? 1 : ''}" data-phone="${e.allowPhone ? 1 : ''}" data-closed="${e.closed ? 1 : ''}"><span class="ico">${e.closed ? '📊' : e.waiting ? '⏳' : '📝'}</span><span><b>${esc(e.title)}</b>
     <small>${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}</small>
     <small>${e.closed ? 'Đã đóng · bấm để xem điểm và đáp án' : e.waiting ? (e.opensAt ? 'Phòng chờ · bắt đầu lúc ' + new Date(e.opensAt).toLocaleString('vi') : 'Phòng chờ · chờ giáo viên cho bắt đầu') : 'Đang mở · bấm để vào thi / xem kết quả'}${e.monitor ? ' · giám sát màn hình' : ''}</small></span></button>`;
-  const testGrade = (title, sub, match) => {
-    const ex = tests.filter(match);
-    return `<div class="grade" tabindex="0"><div class="gbtn"><b>${title}</b><small>${ex.length ? ex.length + ' đề' : 'Chưa có đề'}</small></div>
-      <div class="pop"><div class="pophead">${sub}</div>${ex.map(testRow).join('') || '<p class="muted">Chưa có đề thi.</p>'}</div></div>`;
+  // Thanh điều hướng: mục lớn → bảng menu chia theo chương trình và khối
+  const lessonItems = match => h.lessons.filter(match).map(mini).join('') + practice.filter(match).map(miniEx).join('');
+  const mega = (items, other) => {
+    const col = (cls, title, rows) => `<div class="mcol ${cls}"><h4>${title}</h4>${rows}</div>`;
+    const cols = PROGRAMS.map(([p, t], i) => col('p' + i, t, GRADES.map(g => {
+      const r = items(x => x.program === p && x.grade === g);
+      return `<h5>Khối ${g}</h5>${r || '<p class="none">Chưa có</p>'}`;
+    }).join('')));
+    const o = items(x => !known(x));
+    if (o) cols.push(col('', 'Khác', o));
+    return `<div class="mega">${cols.join('')}</div>`;
   };
-  const testGroups = PROGRAMS.map(([p, t], i) => `<div class="prog p${i}"><h3>${t}</h3><div class="grades">${GRADES.map(g => testGrade(g, t + ' · Khối ' + g, x => x.program === p && x.grade === g)).join('')}</div></div>`).join('')
-    + (tests.some(x => !known(x)) ? `<div class="prog"><h3>Đề khác</h3><div class="grades">${testGrade('Khác', 'Chưa phân loại', x => !known(x))}</div></div>` : '');
-  const groups = PROGRAMS.map(([p, t], i) => `<div class="prog p${i}"><h3>${t}</h3><div class="grades">${GRADES.map(g => grade(g, t + ' · Khối ' + g, x => x.program === p && x.grade === g)).join('')}</div></div>`).join('')
-    + (h.lessons.concat(practice).some(x => !known(x)) ? `<div class="prog"><h3>Nội dung khác</h3><div class="grades">${grade('Khác', 'Chưa phân loại', x => !known(x))}</div></div>` : '');
+  const count = (list, match) => list.filter(match).length;
+  const navItem = (ico, title, n, body) => `<div class="ni"><button class="nt" type="button">${ico} ${title}<span class="nb">${n}</span><i>▾</i></button>${body}</div>`;
+  const nav = `<nav class="mainnav">${navItem('📝', 'Thi, kiểm tra', tests.length, mega(m => tests.filter(m).map(testRow).join('')))}
+    ${navItem('📚', 'Ôn tập', h.lessons.length + practice.length, mega(lessonItems))}</nav>`;
+  const open = tests.filter(e => !e.closed);
+  const quick = `<div class="quick"><section><h3>📝 Đề thi đang mở</h3>${open.map(testRow).join('') || '<p class="none">Hiện chưa có đề thi nào đang mở.</p>'}</section>
+    <section><h3>📚 Tài liệu ôn tập mới</h3>${h.lessons.slice(0, 5).map(mini).join('') || '<p class="none">Chưa có tài liệu.</p>'}</section></div>`;
   document.body.classList.add('home');
   app.innerHTML = `<div class="topbar"><div class="marquee"><span>Dao có mài mới sắc, người có học mới nên</span></div>
       ${me.name ? `<div class="userchip">👋 <b>${esc(me.name)}</b><span>Lớp <b>${esc(me.cls)}</b></span><button class="alt" id="out">Đăng xuất</button></div>` : ''}</div>
@@ -58,9 +68,7 @@ async function home() {
       <label>Họ và tên<input id="name" autocomplete="off" placeholder="Nguyễn Văn An"></label>
       <label>Lớp<input id="cls" list="cl" placeholder="12A1"><datalist id="cl">${h.classes.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label></div>
       <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><button>Đăng nhập</button><p class="err" id="err"></p></form>`}
-    <div class="columns">
-      <section class="side exam"><h2><span>📝</span> Thi, kiểm tra</h2><p class="hint">Rê chuột vào khối để xem các đề thi</p>${testGroups}</section>
-      <section class="side practice"><h2><span>📚</span> Ôn tập</h2><p class="hint">Rê chuột vào khối để xem các bài học</p>${groups}</section></div>`;
+    ${nav}${quick}`;
   if (me.name) $('#out').onclick = logout;
   else $('#signin').onsubmit = async e => {
     e.preventDefault();
@@ -79,10 +87,10 @@ async function home() {
     $('#name').onkeydown = e => { if (e.key === 'Enter' && !$('#cls').value.trim()) { e.preventDefault(); $('#cls').focus(); } };
     if (matchMedia('(hover:hover)').matches) $('#name').focus();
   }
-  // Rê chuột để xem bài; trên điện thoại chạm để mở
-  const grades = [...app.querySelectorAll('.grade')];
-  grades.forEach(g => g.querySelector('.gbtn').onclick = e => { e.stopPropagation(); const on = g.classList.contains('open'); grades.forEach(x => x.classList.remove('open')); g.classList.toggle('open', !on); });
-  document.onclick = e => { if (!e.target.closest('.grade')) grades.forEach(x => x.classList.remove('open')); };
+  // Rê chuột để mở menu; trên điện thoại chạm để mở/đóng
+  const items = [...app.querySelectorAll('.ni')];
+  items.forEach(n => n.querySelector('.nt').onclick = e => { e.stopPropagation(); const on = n.classList.contains('open'); items.forEach(x => x.classList.remove('open')); n.classList.toggle('open', !on); });
+  document.onclick = e => { if (!e.target.closest('.ni')) items.forEach(x => x.classList.remove('open')); };
   app.querySelectorAll('button[data-lesson]').forEach(b => b.onclick = () => openLesson(b.dataset.lesson));
   app.querySelectorAll('button[data-id]').forEach(b => b.onclick = () => start(b));
 }
