@@ -92,3 +92,28 @@ const groupName = x => [PROGRAMS.find(p => p[0] === x.program)?.[1], x.grade && 
 // Hai ô chọn chương trình và khối trong trang giáo viên
 const groupSelects = x => `<label>Chương trình<select id="program">${[['', 'Chưa phân loại'], ...PROGRAMS].map(([v, t]) => `<option value="${v}" ${v === (x.program || '') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
   <label>Khối<select id="grade">${['', ...GRADES].map(v => `<option value="${v}" ${v === (x.grade || '') ? 'selected' : ''}>${v ? 'Khối ' + v : 'Chưa chọn'}</option>`).join('')}</select></label>`;
+
+// Rồng vàng bay (SVG tự vẽ, thân uốn lượn nhờ hoạt ảnh)
+function dragonSky() {
+  const wave = `<animate attributeName="d" dur="2.4s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1" keyTimes="0;.5;1" values="%A;%B;%A"/>`;
+  const body = (w, stroke, extra = '') => `<path d="%A" fill="none" stroke="${stroke}" stroke-width="${w}" stroke-linecap="round" ${extra}>${wave}</path>`;
+  return `<div class="sky" aria-hidden="true"><div class="fly"><div class="bob"><svg viewBox="-60 -70 520 300" xmlns="http://www.w3.org/2000/svg">
+    <defs><linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff7c2"/><stop offset=".45" stop-color="#fbbf24"/><stop offset="1" stop-color="#d97706"/></linearGradient>
+    <linearGradient id="fire" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fde047"/><stop offset="1" stop-color="#ef4444"/></linearGradient></defs>
+    <g class="mist" fill="#fff" opacity=".18"><ellipse cx="60" cy="190" rx="70" ry="14"/><ellipse cx="250" cy="205" rx="90" ry="12"/><ellipse cx="400" cy="150" rx="50" ry="10"/></g>
+    <path d="M24 150 q-34 -4 -52 -34 q22 2 34 16 q-8 -18 -2 -38 q14 16 16 34 q6 -10 18 -12 q-8 14 -14 34z" fill="url(#fire)" stroke="#b45309" stroke-width="2"><animateTransform attributeName="transform" type="rotate" values="-5 24 150;6 24 150;-5 24 150" dur="1.2s" repeatCount="indefinite"/></path>
+    ${body(54, '#f59e0b', 'stroke-dasharray="3 15" opacity=".9"')}
+    ${body(38, '#92400e')}${body(32, 'url(#gold)')}${body(7, '#fffbeb', 'opacity=".7" transform="translate(0 -9)"')}${body(32, '#b45309', 'stroke-dasharray="1 10" opacity=".35"')}
+    <g stroke="#92400e" stroke-width="2" fill="url(#gold)" stroke-linejoin="round"><path d="M94 86q-6 22 -14 34q8 2 10 -4q4 4 8 -2q4 4 8 -2q-6 -12 -2 -26z"/><path d="M225 160q-6 22 -14 34q8 2 10 -4q4 4 8 -2q4 4 8 -2q-6 -12 -2 -26z"/></g>
+    <g transform="translate(350 70)"><g class="head">
+      <path d="M-8 -14 q-18 -28 -50 -22 q14 8 4 20 q-18 -6 -32 6 q22 14 48 8 q16 6 30 -12z" fill="url(#fire)" stroke="#b45309" stroke-width="2"/>
+      <path d="M2 -20 C0 -42 -14 -52 -30 -58 C-12 -48 -8 -36 14 -24z" fill="#fef3c7" stroke="#92400e" stroke-width="2"/>
+      <path d="M-14 -16 C8 -30 40 -26 60 -10 C70 -4 68 8 56 10 L42 10 C46 24 30 30 12 24 C-6 18 -16 6 -14 -16z" fill="url(#gold)" stroke="#92400e" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M14 24 C34 34 56 26 58 12 L42 10 C40 20 28 24 14 24z" fill="#d97706" stroke="#92400e" stroke-width="2"/>
+      <path d="M44 10l3 7 3-7zM52 10l3 6 2-6z" fill="#fff"/><circle cx="58" cy="-2" r="2" fill="#92400e"/>
+      <path d="M10 -14 q10 -8 22 -2" stroke="#92400e" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="24" cy="-6" r="5" fill="#fff" stroke="#92400e" stroke-width="1.5"/><circle cx="25.5" cy="-6" r="2.6" fill="#7f1d1d"/>
+      <g class="whisk" fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round"><path d="M56 8 C80 24 100 10 112 30"/><path d="M54 -4 C80 -10 96 -30 116 -24"/></g>
+    </g></g>
+    <g fill="#fde047"><circle class="tw t1" cx="150" cy="20" r="3"/><circle class="tw t2" cx="300" cy="10" r="2.5"/><circle class="tw t3" cx="60" cy="60" r="2"/><circle class="tw t4" cx="420" cy="40" r="3"/></g>
+  </svg></div></div></div>`.replace(/%A/g, "M20 150 C70 60 120 60 160 110 S250 170 290 110 S330 60 350 75").replace(/%B/g, "M20 150 C70 85 120 85 160 110 S250 140 290 110 S330 85 350 75");
+}

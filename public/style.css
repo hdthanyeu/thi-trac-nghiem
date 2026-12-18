@@ -146,3 +146,23 @@ body.home .who .err{color:#fca5a5}
 .columns{align-items:stretch}
 .side{display:flex;flex-direction:column}
 .hero h1{margin-top:10px}
+
+/* Rồng vàng bay */
+.sky{position:relative;height:120px;overflow:hidden;pointer-events:none;margin-bottom:-26px}
+.fly{position:absolute;left:0;top:0;width:min(320px,62vw);animation:bay 26s linear infinite}
+.bob{animation:nhun 3.2s ease-in-out infinite;filter:drop-shadow(0 0 10px #fbbf24aa) drop-shadow(0 6px 10px #0006)}
+.fly svg{display:block;width:100%;height:auto}
+@keyframes bay{from{transform:translateX(-110%)}to{transform:translateX(calc(100vw + 10%))}}
+@keyframes nhun{50%{transform:translateY(16px) rotate(2deg)}}
+.head{animation:gat 2.4s ease-in-out infinite;transform-origin:0 0}@keyframes gat{50%{transform:rotate(-5deg)}}
+.whisk{animation:rau 1.8s ease-in-out infinite;transform-origin:56px 4px}@keyframes rau{50%{transform:rotate(8deg)}}
+.tw{animation:sao 1.6s ease-in-out infinite}.t2{animation-delay:.4s}.t3{animation-delay:.8s}.t4{animation-delay:1.2s}@keyframes sao{50%{opacity:.1}}
+#sky .sky{height:92px;margin:0;background:linear-gradient(#1e3a8a14,transparent)}#sky .fly{width:min(250px,55vw)}
+body.home .sky{margin-top:-10px}
+@media(prefers-reduced-motion:reduce){.fly,.bob,.head,.whisk,.tw{animation:none}.fly{left:calc(50% - 130px)}}
+.sky{height:calc(min(300px,62vw) * .58 + 30px);margin-bottom:0}
+.fly{width:min(300px,62vw)}
+#sky .sky{height:calc(min(190px,50vw) * .58 + 30px)}#sky .fly{width:min(190px,50vw)}
+body.home .sky{margin-top:0}
+.sky{height:calc(min(380px,72vw) * .58 + 30px)}.fly{width:min(380px,72vw)}
+#sky .sky{height:calc(min(230px,55vw) * .58 + 30px)}#sky .fly{width:min(230px,55vw)}
