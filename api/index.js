@@ -415,12 +415,14 @@ const admin = {
     await setH('exams', out.id, out);
     return { id: out.id };
   },
-  async toggle({ id }) {
+  // how = 'now': mở là thi luôn; how = 'together': vào phòng chờ, thi cùng khi đến giờ hoặc khi giáo viên bấm bắt đầu
+  async toggle({ id, how }) {
     const e = await getH('exams', id); need(e, 'Không có đề.');
     e.open = !e.open;
     if (e.open) {
+      if (how === 'now') e.lobby = false; else if (how === 'together') e.lobby = true;
       e.closesAt = 0; e.hold = lobbyOn(e);
-      if (e.opensAt <= Date.now()) e.opensAt = 0;
+      if (e.opensAt <= Date.now() || how === 'now') e.opensAt = 0;
       await redis('DEL', 'wait:' + id);
     }
     await setH('exams', id, e); return {};

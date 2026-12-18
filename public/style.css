@@ -217,3 +217,4 @@ body.home .hero h1:after{content:"";display:block}
 .fcall:hover{transform:translateY(-2px);box-shadow:0 12px 26px #06b6d477}
 .fcopy{grid-column:1/-1;padding-top:14px;border-top:1px solid #ffffff1f;text-align:center;font-size:13px;color:#94a3b8}
 @media(max-width:760px){.foot{grid-template-columns:1fr;padding:20px}.fcontact{padding:14px 0 0;border-left:0;border-top:1px solid #ffffff2e}.fcall{text-align:center}}
+button.green{background:linear-gradient(90deg,#059669,#10b981)}

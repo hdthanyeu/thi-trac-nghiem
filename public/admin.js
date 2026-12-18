@@ -36,12 +36,13 @@ async function home() {
   await load();
   app.innerHTML = '<button id="new">+ Tạo đề mới</button>' + data.exams.map(e => `<div class="card"><b>${esc(e.title)}</b>
     <div class="muted">${e.mode === 'exam' ? 'Kiểm tra' : 'Ôn tập · ' + esc(groupName(e))} · ${esc(e.subject)} · ${e.count} câu · ${e.waiting ? '⏳ Phòng chờ' + (e.opensAt ? ', tự bắt đầu lúc ' + when(e.opensAt) : '') : e.open ? '🟢 Đang mở' : '⚪ Đang đóng'}</div>
-    <div data-id="${e.id}"><button data-a="toggle">${e.open ? 'Đóng đề' : 'Mở đề'}</button>${e.waiting ? '<button data-a="go" class="red">▶ Bắt đầu thi ngay</button>' : ''}<button data-a="results" class="alt">Kết quả & giám sát</button>
+    <div data-id="${e.id}">${e.open ? '<button data-a="toggle">Đóng đề</button>' : e.mode === 'exam' ? '<button data-a="now" class="green">▶ Thi luôn</button><button data-a="together">👥 Thi cùng</button>' : '<button data-a="toggle">Mở đề</button>'}${e.waiting ? '<button data-a="go" class="red">▶ Bắt đầu thi ngay</button>' : ''}<button data-a="results" class="alt">Kết quả & giám sát</button>
     <button data-a="edit" class="alt">Sửa</button><button data-a="del" class="red">Xoá</button></div></div>`).join('');
   $('#new').onclick = () => edit();
   app.querySelectorAll('[data-a]').forEach(b => b.onclick = guard(async () => {
     const id = b.parentElement.dataset.id, a = b.dataset.a;
     if (a === 'toggle') { await call('toggle', { id }); await home(); }
+    if (a === 'now' || a === 'together') { await call('toggle', { id, how: a }); await home(); }
     if (a === 'go' && confirm('Cho học sinh trong phòng chờ bắt đầu làm bài ngay?')) { await call('startNow', { id }); await home(); }
     if (a === 'results') await results(id);
     if (a === 'edit') edit((await call('getExam', { id })).exam);
@@ -147,7 +148,7 @@ function edit(e) {
     ${[['mc', 'I'], ['tf', 'II'], ['sa', 'III']].map(([t, r]) => `<label>Số câu Phần ${r}<input type="number" min="0" step="1" id="n${t}" value="${pick[t] ?? ''}" placeholder="Tất cả"></label>`).join('')}
     <label>Rời màn hình mấy lần thì tự thu bài (0 = không thu)<input type="number" min="0" step="1" id="maxVio" value="${x.maxViolations ?? 2}"></label></div>
     <p><b>Lớp được thi</b> (không chọn = tất cả)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
-    <div class="grid">${chk('shuffleQ', x.shuffleQ, 'Đảo thứ tự câu')}${chk('shuffleA', x.shuffleA, 'Đảo phương án và ý a, b, c, d')}${chk('monitor', x.monitor, 'Giám sát màn hình')}${chk('lobby', x.lobby !== false, 'Chờ thi cùng: học sinh vào phòng chờ, đến giờ hoặc khi thầy bấm bắt đầu thì cả lớp thi cùng lúc (bỏ chọn: mở đề là thi ngay)')}${chk('open', x.open, 'Mở đề')}${chk('allowPhone', x.allowPhone !== false, 'Cho phép thi trên điện thoại (chỉ ghi số lần rời màn hình)')}</div></div>
+    <div class="grid">${chk('shuffleQ', x.shuffleQ, 'Đảo thứ tự câu')}${chk('shuffleA', x.shuffleA, 'Đảo phương án và ý a, b, c, d')}${chk('monitor', x.monitor, 'Giám sát màn hình')}${chk('allowPhone', x.allowPhone !== false, 'Cho phép thi trên điện thoại (chỉ ghi số lần rời màn hình)')}</div></div>
     <div class="card"><h3>Nội dung đề</h3><p class="muted">Tải file Word (.docx) hoặc dán văn bản. Đáp án đúng: gạch chân chữ cái A/B/C/D trong Word, hoặc thêm dấu * phía trước, hoặc dòng "Đáp án: B". Công thức gõ dạng $...$ (LaTeX); công thức Equation của Word cần đổi sang LaTeX hoặc chụp thành ảnh.</p>
     <input type="file" id="file" accept=".docx,.txt"><textarea id="text" placeholder="${esc(SAMPLE)}">${e ? esc(toText(e)) : ''}</textarea>
     <button class="alt" id="prev">Xem trước</button><button id="save">Lưu đề</button><button class="alt" id="sample">Chèn đề mẫu</button><div id="preview"></div></div>`;
@@ -181,7 +182,7 @@ function edit(e) {
       showAnswers: $('#showAnswers').value, opensAt: time('#opensAt'), closesAt: time('#closesAt'),
       pick: { mc: $('#nmc').value, tf: $('#ntf').value, sa: $('#nsa').value }, maxViolations: $('#maxVio').value,
       points: { mc: $('#pmc').value, tf: $('#ptf').value, sa: $('#psa').value }, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value),
-      shuffleQ: $('#shuffleQ').checked, shuffleA: $('#shuffleA').checked, monitor: $('#monitor').checked, allowPhone: $('#allowPhone').checked, lobby: $('#lobby').checked, open: $('#open').checked,
+      shuffleQ: $('#shuffleQ').checked, shuffleA: $('#shuffleA').checked, monitor: $('#monitor').checked, allowPhone: $('#allowPhone').checked, lobby: x.lobby !== false, open: !!x.open,
       questions: p.questions, images: Object.fromEntries(Object.entries(images).filter(([k]) => used.includes(`[[img:${k}]]`))) };
     if (JSON.stringify(exam).length > 900000) return alert('Đề quá nặng (nhiều ảnh). Hãy giảm số ảnh hoặc tách đề.');
     await call('saveExam', { exam }); await home();

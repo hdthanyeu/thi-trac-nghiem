@@ -237,3 +237,16 @@ assert.equal((await call('start', { examId: cl.id, name: 'Nguyễn Văn An', cls
 await call('toggle', { token: t9, id: nl.id }); await call('toggle', { token: t9, id: nl.id });
 assert.ok((await call('start', { examId: nl.id, name: 'Nguyễn Văn An', cls: '12A1', device: 'device-nl1' })).questions, 'mở lại vẫn không chờ');
 console.log('KIỂM TRA CHỜ THI CÙNG ĐẠT');
+
+// Nút "Thi luôn" / "Thi cùng" trên danh sách đề
+const { token: t10 } = await call('login', { password: 'matkhauthu1' });
+const nb = await call('saveExam', { token: t10, hold: true, exam: { title: 'Nut', open: false, questions: p.questions } });
+await call('toggle', { token: t10, id: nb.id, how: 'now' });
+assert.ok((await call('start', { examId: nb.id, name: 'Nguyễn Văn An', cls: '12A1', device: 'device-nb1' })).questions, 'Thi luôn: vào làm ngay');
+const nc = await call('saveExam', { token: t10, hold: true, exam: { title: 'Nut2', open: false, questions: p.questions } });
+await call('toggle', { token: t10, id: nc.id, how: 'together' });
+const own = { examId: nc.id, name: 'Nguyễn Văn An', cls: '12A1', device: 'device-nb2' };
+assert.equal((await call('start', own)).waiting, true, 'Thi cùng: vào phòng chờ');
+await call('startNow', { token: t10, id: nc.id });
+assert.ok((await call('start', own)).questions);
+console.log('KIỂM TRA NÚT THI LUÔN VÀ THI CÙNG ĐẠT');
