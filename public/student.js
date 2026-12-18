@@ -62,7 +62,7 @@ async function home() {
   document.body.classList.add('home');
   app.innerHTML = `<div class="topbar"><div class="marquee"><span>Dao có mài mới sắc, người có học mới nên</span></div>
       ${me.name ? `<div class="userchip">👋 <b>${esc(me.name)}</b><span>Lớp <b>${esc(me.cls)}</b></span><button class="alt" id="out">Đăng xuất</button></div>` : ''}</div>
-    <div class="hero"><img src="/logo.svg" alt="Logo"><h1>Thi &amp; Ôn tập trực tuyến</h1></div>
+    <div class="hero"><img src="/logo.svg" alt="Logo"><h1>Thi và ôn tập trực tuyến</h1></div>
     ${me.name ? `<p class="err" id="err"></p>`
       : `<form class="card who" id="signin"><h3>Đăng nhập một lần để thi và ôn tập</h3><div class="grid">
       <label>Họ và tên<input id="name" autocomplete="off" placeholder="Nguyễn Văn An"></label>
