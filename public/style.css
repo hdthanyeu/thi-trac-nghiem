@@ -10,7 +10,7 @@ button{font:inherit;font-weight:600;padding:8px 14px;border:0;border-radius:8px;
 button.alt{background:#e2e8f0;color:#0f172a}button.red{background:#dc2626}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
 .q{white-space:pre-wrap;margin-top:0;tab-size:4}.opt span{white-space:pre-wrap;tab-size:4}
-code.block{display:block;white-space:pre;overflow-x:auto;background:#f1f5f9;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0;font:15px/1.6 Consolas,"Courier New",monospace;tab-size:4}img{max-width:100%}
+code.block{display:block;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;overflow-x:hidden;background:#f1f5f9;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0;font:15px/1.6 Consolas,"Courier New",monospace;tab-size:4}img{max-width:100%}
 .opt{display:block;border:1px solid var(--line);border-radius:8px;padding:9px 12px;margin:6px 0;font-weight:400}
 .opt.ok{background:var(--ok)}.opt.bad{background:var(--bad)}.tf{display:flex;gap:12px;justify-content:space-between;flex-wrap:wrap}
 .nav{display:flex;flex-wrap:wrap;gap:4px}.nav button{width:40px;padding:6px 0;background:#e2e8f0;color:#000}.nav button.done{background:var(--p);color:#fff}
