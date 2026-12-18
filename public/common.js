@@ -93,27 +93,27 @@ const groupName = x => [PROGRAMS.find(p => p[0] === x.program)?.[1], x.grade && 
 const groupSelects = x => `<label>Chương trình<select id="program">${[['', 'Chưa phân loại'], ...PROGRAMS].map(([v, t]) => `<option value="${v}" ${v === (x.program || '') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
   <label>Khối<select id="grade">${['', ...GRADES].map(v => `<option value="${v}" ${v === (x.grade || '') ? 'selected' : ''}>${v ? 'Khối ' + v : 'Chưa chọn'}</option>`).join('')}</select></label>`;
 
-// Rồng vàng bay (SVG tự vẽ, thân uốn lượn nhờ hoạt ảnh)
-function dragonSky() {
-  const wave = `<animate attributeName="d" dur="2.4s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1" keyTimes="0;.5;1" values="%A;%B;%A"/>`;
-  const body = (w, stroke, extra = '') => `<path d="%A" fill="none" stroke="${stroke}" stroke-width="${w}" stroke-linecap="round" ${extra}>${wave}</path>`;
-  return `<div class="sky" aria-hidden="true"><div class="fly"><div class="bob"><svg viewBox="-60 -70 520 300" xmlns="http://www.w3.org/2000/svg">
-    <defs><linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff7c2"/><stop offset=".45" stop-color="#fbbf24"/><stop offset="1" stop-color="#d97706"/></linearGradient>
-    <linearGradient id="fire" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fde047"/><stop offset="1" stop-color="#ef4444"/></linearGradient></defs>
-    <g class="mist" fill="#fff" opacity=".18"><ellipse cx="60" cy="190" rx="70" ry="14"/><ellipse cx="250" cy="205" rx="90" ry="12"/><ellipse cx="400" cy="150" rx="50" ry="10"/></g>
-    <path d="M24 150 q-34 -4 -52 -34 q22 2 34 16 q-8 -18 -2 -38 q14 16 16 34 q6 -10 18 -12 q-8 14 -14 34z" fill="url(#fire)" stroke="#b45309" stroke-width="2"><animateTransform attributeName="transform" type="rotate" values="-5 24 150;6 24 150;-5 24 150" dur="1.2s" repeatCount="indefinite"/></path>
-    ${body(54, '#f59e0b', 'stroke-dasharray="3 15" opacity=".9"')}
-    ${body(38, '#92400e')}${body(32, 'url(#gold)')}${body(7, '#fffbeb', 'opacity=".7" transform="translate(0 -9)"')}${body(32, '#b45309', 'stroke-dasharray="1 10" opacity=".35"')}
-    <g stroke="#92400e" stroke-width="2" fill="url(#gold)" stroke-linejoin="round"><path d="M94 86q-6 22 -14 34q8 2 10 -4q4 4 8 -2q4 4 8 -2q-6 -12 -2 -26z"/><path d="M225 160q-6 22 -14 34q8 2 10 -4q4 4 8 -2q4 4 8 -2q-6 -12 -2 -26z"/></g>
-    <g transform="translate(350 70)"><g class="head">
+// Cặp rồng vàng uốn đứng, quay đầu vào nhau (SVG tự vẽ, thân uốn lượn nhờ hoạt ảnh)
+function dragonPair() {
+  const wave = `<animate attributeName="d" dur="3s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1" keyTimes="0;.5;1" values="M170 36 C120 70 110 120 150 160 C195 205 170 260 110 275 C75 284 45 280 42 262;M170 36 C128 76 104 118 150 160 C190 208 176 254 110 275 C72 288 50 274 42 262;M170 36 C120 70 110 120 150 160 C195 205 170 260 110 275 C75 284 45 280 42 262"/>`;
+  // Thân thon dần từ đuôi đến bụng: vẽ từng đoạn của đường cong với bề dày khác nhau
+  const seg = (from, to, w, stroke, extra = '') => `<path d="M170 36 C120 70 110 120 150 160 C195 205 170 260 110 275 C75 284 45 280 42 262" pathLength="100" fill="none" stroke="${stroke}" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${to - from} ${100 - to + from}" stroke-dashoffset="${-from}" ${extra}>${wave}</path>`;
+  const layer = (grow, stroke, extra) => seg(0, 34, 10 + grow, stroke, extra) + seg(24, 60, 18 + grow, stroke, extra) + seg(50, 100, 28 + grow, stroke, extra);
+  const claw = (x, y, r) => `<g transform="translate(${x} ${y}) rotate(${r})" stroke="#92400e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M0 0 q10 -4 24 2" fill="none" stroke-width="7"/><path d="M0 0 q10 -4 24 2" fill="none" stroke="url(#gold)" stroke-width="4"/><g fill="#fffbeb"><path d="M22 2 q8 -6 14 -4 q-4 4 -8 8z"/><path d="M22 2 q9 1 14 6 q-6 1 -10 -2z"/><path d="M20 0 q6 -10 12 -10 q-2 6 -6 11z"/></g></g>`;
+  const one = flip => `<svg class="dr" viewBox="-20 -10 250 350" xmlns="http://www.w3.org/2000/svg" ${flip ? 'style="transform:scaleX(-1)"' : ''}><g class="drb" style="animation-delay:${flip ? '-1.6s' : '0s'}">
+    <g class="flame"><path d="M172 40 C150 20 160 4 166 -8 C170 6 178 8 176 -6 C186 8 190 26 180 38 C190 30 196 18 194 8 C206 28 194 46 172 40z" fill="url(#fire)" stroke="#b45309" stroke-width="1.6"/><path d="M172 38 C160 30 156 18 162 8 C166 18 170 20 172 14 C178 22 180 30 172 38z" fill="#fef08a"/></g>
+    ${layer(10, '#92400e')}${layer(0, 'url(#gold)')}
+    <path d="M170 36 C120 70 110 120 150 160 C195 205 170 260 110 275 C75 284 45 280 42 262" pathLength="100" fill="none" stroke="#fffbeb" stroke-width="5" stroke-linecap="round" stroke-dasharray="46 54" stroke-dashoffset="-48" opacity=".65" transform="translate(-5 -7)">${wave}</path>
+    ${claw(156, 152, -20)}${claw(112, 288, 80)}${claw(168, 236, 25)}
+    <g transform="translate(42 262) rotate(-28) scale(.95)"><g class="head">
       <path d="M-8 -14 q-18 -28 -50 -22 q14 8 4 20 q-18 -6 -32 6 q22 14 48 8 q16 6 30 -12z" fill="url(#fire)" stroke="#b45309" stroke-width="2"/>
       <path d="M2 -20 C0 -42 -14 -52 -30 -58 C-12 -48 -8 -36 14 -24z" fill="#fef3c7" stroke="#92400e" stroke-width="2"/>
       <path d="M-14 -16 C8 -30 40 -26 60 -10 C70 -4 68 8 56 10 L42 10 C46 24 30 30 12 24 C-6 18 -16 6 -14 -16z" fill="url(#gold)" stroke="#92400e" stroke-width="2.5" stroke-linejoin="round"/>
-      <path d="M14 24 C34 34 56 26 58 12 L42 10 C40 20 28 24 14 24z" fill="#d97706" stroke="#92400e" stroke-width="2"/>
-      <path d="M44 10l3 7 3-7zM52 10l3 6 2-6z" fill="#fff"/><circle cx="58" cy="-2" r="2" fill="#92400e"/>
+      <path d="M14 24 C34 34 56 26 58 12 L42 10 C40 20 28 24 14 24z" fill="#b91c1c" stroke="#92400e" stroke-width="2"/><path d="M44 10l3 8 3-8zM52 10l3 7 2-7z" fill="#fff"/><circle cx="58" cy="-2" r="2" fill="#92400e"/>
       <path d="M10 -14 q10 -8 22 -2" stroke="#92400e" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="24" cy="-6" r="5" fill="#fff" stroke="#92400e" stroke-width="1.5"/><circle cx="25.5" cy="-6" r="2.6" fill="#7f1d1d"/>
       <g class="whisk" fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round"><path d="M56 8 C80 24 100 10 112 30"/><path d="M54 -4 C80 -10 96 -30 116 -24"/></g>
-    </g></g>
-    <g fill="#fde047"><circle class="tw t1" cx="150" cy="20" r="3"/><circle class="tw t2" cx="300" cy="10" r="2.5"/><circle class="tw t3" cx="60" cy="60" r="2"/><circle class="tw t4" cx="420" cy="40" r="3"/></g>
-  </svg></div></div></div>`.replace(/%A/g, "M20 150 C70 60 120 60 160 110 S250 170 290 110 S330 60 350 75").replace(/%B/g, "M20 150 C70 85 120 85 160 110 S250 140 290 110 S330 85 350 75");
+    </g></g></g></svg>`;
+  return `<div class="dragons" aria-hidden="true"><svg width="0" height="0"><defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff7c2"/><stop offset=".45" stop-color="#fbbf24"/><stop offset="1" stop-color="#d97706"/></linearGradient>
+    <linearGradient id="fire" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fde047"/><stop offset="1" stop-color="#ef4444"/></linearGradient></defs></svg>${one(false)}${one(true)}</div>`;
 }
