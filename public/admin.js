@@ -105,19 +105,13 @@ const readDocx = async (file, images) => linesOf([...(await docxDom(file, images
 // Một tệp gồm hai phần: kiến thức (giữ nguyên trình bày) và luyện tập (đọc thành câu hỏi)
 async function readLessonFile(file, images) {
   const nodes = [...(await docxDom(file, images)).children];
-  const at = nodes.findIndex(n => /^\s*(PHẦN\s+B\b|(PHẦN\s+[\p{L}\d]+\s*[.:\-–]?\s*)?(PHẦN\s+)?(LUYỆN TẬP|ĐỀ KIỂM TRA|BÀI TẬP TRẮC NGHIỆM))/u.test(n.textContent));
-  if (at < 1) throw new Error('Không tìm thấy chỗ bắt đầu phần luyện tập. Hãy thêm một dòng "PHẦN B. LUYỆN TẬP" trước các câu hỏi.');
+  let at = nodes.findIndex(n => PRACTICE_HEAD.test(n.textContent));
+  if (at < 0) at = nodes.findIndex(n => /^\s*(PHẦN\s+I(?![IVX])|Câu\s*1\b)/i.test(n.textContent));
+  if (at < 0) at = nodes.length; // tệp chỉ có kiến thức
   // Bỏ dấu * đánh dấu gạch chân trong phần lý thuyết (nếu có)
   const theory = nodes.slice(0, at).map(n => { const c = n.cloneNode(true); c.querySelectorAll('u').forEach(u => { if (u.firstChild?.textContent === '*') u.firstChild.remove(); }); return c.outerHTML; }).join('');
   const rest = linesOf(nodes.slice(at)), parsed = parseExam(rest);
-  // Điểm từng phần ghi trong tiêu đề, ví dụ "PHẦN I ... (7.0 điểm)"
-  const points = {};
-  for (const [t, roman] of [['mc', 'I'], ['tf', 'II'], ['sa', 'III']]) {
-    const m = new RegExp(`PHẦN\\s+${roman}(?![IVX])[^\\n]*\\(\\s*([\\d.,]+)\\s*điểm`, 'i').exec(rest);
-    const n = parsed.questions.filter(q => q.type === t).length;
-    if (m && n) points[t] = Number(m[1].replace(',', '.')) / n;
-  }
-  return { html: theory, quiz: parsed.questions, errors: parsed.errors, points };
+  return { html: theory, quiz: parsed.questions, errors: parsed.errors, points: sectionPoints(rest, parsed.questions) };
 }
 
 function quizView(quiz, images) {
@@ -299,7 +293,6 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     <label><input type="checkbox" id="mix" ${x.shuffle === false ? '' : 'checked'}>Đảo câu và phương án mỗi lần làm</label></div>
     <label>Nội dung gõ thêm (không bắt buộc)<textarea id="text" placeholder="Gõ hoặc dán nội dung ôn tập">${esc(x.text)}</textarea></label>
     <label>Chèn hình ảnh (đặt con trỏ vào chỗ muốn chèn rồi chọn ảnh)<input type="file" id="pics" accept="image/*" multiple></label>
-    <label>Hoặc lấy nội dung từ file Word (.docx)<input type="file" id="word" accept=".docx"></label>
     <label>Video: mỗi dòng một đường link YouTube hoặc Google Drive<textarea id="videos" style="min-height:90px">${esc(x.videos.join('\n'))}</textarea></label>
     <label><input type="checkbox" id="pub" ${x.published ? 'checked' : ''}>Cho học sinh xem</label>
     <button class="alt" id="prev">Xem trước</button><button id="save">Lưu tài liệu</button></div><div id="preview"></div>`;
@@ -329,14 +322,10 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     }
     e.target.value = '';
   });
-  $('#word').onchange = guard(async e => {
-    const f = e.target.files[0]; if (!f) return;
-    insert(await readDocx(f, images)); e.target.value = '';
-  });
   $('#prev').onclick = () => {
-    const l = read(), bad = l.videos.filter(v => !v.startsWith('https://'));
+    const l = splitLesson(read()), bad = l.videos.filter(v => !v.startsWith('https://'));
     if (bad.length) alert('Đường link phải bắt đầu bằng https:// — ' + bad.join(', '));
-    $('#preview').innerHTML = lessonView(l) + (quiz.length ? '<h3>Phần luyện tập (học sinh chỉ thấy đáp án sau khi nộp)</h3>' + quizView(quiz, images) : ''); mathify($('#preview'));
+    $('#preview').innerHTML = lessonView(l) + (l.quiz?.length ? '<h3>Phần luyện tập (học sinh chỉ thấy đáp án sau khi nộp)</h3>' + quizView(l.quiz, images) : ''); mathify($('#preview'));
   };
   $('#save').onclick = guard(async () => { await call('saveLesson', { lesson: read() }); await lessons(); });
 }

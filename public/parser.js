@@ -57,5 +57,32 @@
     close();
     return { questions, errors };
   }
-  root.parseExam = parseExam;
+  // Dòng bắt đầu phần luyện tập trong tệp ôn tập
+  const PRACTICE_HEAD = /^\s*(PHẦN\s+B\b|(PHẦN\s+[\p{L}\d]+\s*[.:\-–]?\s*)?(PHẦN\s+)?(LUYỆN TẬP|ĐỀ KIỂM TRA|BÀI TẬP TRẮC NGHIỆM))/u;
+
+  // Điểm từng phần ghi trong tiêu đề, ví dụ "PHẦN I ... (7.0 điểm)"
+  function sectionPoints(text, questions) {
+    const points = {};
+    for (const [t, roman] of [['mc', 'I'], ['tf', 'II'], ['sa', 'III']]) {
+      const m = new RegExp(`PHẦN\\s+${roman}(?![IVX])[^\\n]*\\(\\s*([\\d.,]+)\\s*điểm`, 'i').exec(text);
+      const n = questions.filter(q => q.type === t).length;
+      if (m && n) points[t] = Number(m[1].replace(',', '.')) / n;
+    }
+    return points;
+  }
+
+  // Câu hỏi và đáp án lỡ nằm trong phần chữ của bài ôn tập: tách ra để học sinh không nhìn thấy trước
+  function splitLesson(l) {
+    const lines = String(l.text || '').normalize('NFC').split('\n');
+    let at = lines.findIndex(s => PRACTICE_HEAD.test(s));
+    if (at < 0) at = lines.findIndex(s => /^\s*PHẦN\s+I(?![IVX]).*TRẮC NGHIỆM/i.test(s));
+    if (at < 0) return l;
+    const rest = lines.slice(at).join('\n'), found = parseExam(rest).questions;
+    if (!found.length) return l;
+    const has = l.quiz?.length;
+    // Đã có phần kiến thức giữ nguyên trình bày thì bỏ bản chữ trùng lặp
+    return { ...l, text: l.html ? '' : lines.slice(0, at).join('\n').trimEnd(), quiz: has ? l.quiz : found,
+      points: has ? l.points : sectionPoints(rest, found), readMinutes: l.readMinutes ?? 5 };
+  }
+  Object.assign(root, { parseExam, sectionPoints, splitLesson, PRACTICE_HEAD });
 })(typeof window !== 'undefined' ? window : globalThis);

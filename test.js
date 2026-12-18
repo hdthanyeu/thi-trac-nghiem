@@ -163,3 +163,17 @@ for (let i = 0; i < 2; i++) {
 assert.equal((await call('practice', { ticket: d1.ticket + 'x' })).code, 400);
 Date.now = clock;
 console.log('KIỂM TRA ÔN TẬP NGUYÊN TỆP ĐẠT');
+
+// Cả tệp bị dán vào ô chữ (kể cả bài đã lưu từ trước): vẫn phải tách câu hỏi, không lộ đáp án
+const { token: t6 } = await call('login', { password: 'matkhauthu1' });
+const all = 'TÓM TẮT KIẾN THỨC VÀ ĐỀ KIỂM TRA\nPHẦN A. KIẾN THỨC\nPython ra đời 1991.\nPHẦN B. ĐỀ KIỂM TRA\nPHẦN I. TRẮC NGHIỆM (7.0 điểm)\nCâu 1 (Nhận biết): Lệnh in?\n  A. input()\n  *B. print()\n  Giải thích: in ra';
+const { redis, setH } = await import('./lib/store.js');
+await redis('SET', 'lesson:cu', JSON.stringify({ text: all }));
+await setH('lessons', 'cu', { id: 'cu', title: 'Cũ', published: true, classes: [] });
+const c1 = await call('lesson', { id: 'cu', name: 'Nguyễn Văn An', cls: '12A1' });
+assert.ok(!/\*B|print|PHẦN B/.test(JSON.stringify(c1.lesson)));
+assert.equal(c1.lesson.count, 1); assert.equal(c1.waitLeft, 298);
+const moi = await call('saveLesson', { token: t6, lesson: { title: 'Mới', text: all, html: '<p>Lý thuyết</p>', readMinutes: 0, published: true } });
+const g = (await call('getLesson', { token: t6, id: moi.id })).lesson;
+assert.equal(g.text, ''); assert.equal(g.quiz[0].ans, 1); assert.equal(g.points.mc, 7);
+console.log('KIỂM TRA TỰ TÁCH CÂU HỎI ĐẠT');

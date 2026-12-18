@@ -1,4 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import '../public/parser.js';
 import { redis, getH, setH, allH } from '../lib/store.js';
 import { makeLayout, drawCounts, publicQuestions, grade, review } from '../lib/exam.js';
 
@@ -125,8 +126,10 @@ function unseal(t) {
 async function lessonData(id) {
   const meta = await cached('lm:' + id, () => getH('lessons', String(id)));
   need(meta && meta.published, 'Tài liệu không còn được mở.', 404);
-  return cached('lb:' + id, async () => ({ ...meta, ...JSON.parse(await redis('GET', 'lesson:' + meta.id) || '{}') }));
+  return cached('lb:' + id, () => fullLesson(meta));
 }
+
+const fullLesson = async meta => splitLesson({ ...meta, ...JSON.parse(await redis('GET', 'lesson:' + meta.id) || '{}') });
 
 // Cộng dồn thời gian đọc lý thuyết; mỗi lần báo tối đa 40 giây nên không tính lúc đã rời trang
 async function readLeft(lesson, k, opening) {
@@ -299,10 +302,11 @@ const admin = {
   async lessons() { return { lessons: Object.values(await allH('lessons')).sort((a, b) => b.createdAt - a.createdAt) }; },
   async getLesson({ id }) {
     const meta = await getH('lessons', String(id)); need(meta, 'Không có tài liệu.');
-    return { lesson: { ...meta, ...JSON.parse(await redis('GET', 'lesson:' + meta.id) || '{}') } };
+    return { lesson: await fullLesson(meta) };
   },
-  async saveLesson({ lesson: l }) {
-    need(l && String(l.title || '').trim(), 'Tài liệu chưa có tên.');
+  async saveLesson({ lesson: raw }) {
+    need(raw && String(raw.title || '').trim(), 'Tài liệu chưa có tên.');
+    const l = splitLesson(raw);
     const quiz = Array.isArray(l.quiz) ? l.quiz : [];
     quiz.forEach((q, i) => need(validQuestion(q), 'Câu luyện tập ' + (i + 1) + ' chưa hợp lệ.'));
     const p = (v, d) => Number(v) > 0 ? Number(v) : d;

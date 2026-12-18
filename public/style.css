@@ -63,3 +63,8 @@ details[data-key] > summary { cursor: pointer; font-weight: 700; padding: 10px 1
 .word table { width: 100%; border-collapse: collapse; margin: 10px 0; }
 .word td, .word th { border: 1px solid #94a3b8; padding: 8px; vertical-align: top; }
 button:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Đồng hồ đọc lý thuyết luôn hiện ở đáy màn hình */
+.readbar.waiting { position: sticky; bottom: 0; z-index: 20; border: 2px solid #1d4ed8; box-shadow: 0 -4px 14px rgba(0,0,0,.15); }
+.readbar.waiting h3 { margin: 0; font-size: 1rem; }
+#wait { font-weight: 700; }

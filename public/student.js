@@ -66,12 +66,13 @@ function showLesson(d) {
   document.body.classList.remove('home');
   $('#title').textContent = 'Ôn tập';
   app.innerHTML = '<button class="alt" id="back">← Về trang chủ</button>' + lessonView(lesson) +
-    (lesson.count ? `<div class="card"><h3>Luyện tập (${lesson.count} câu, làm không giới hạn số lần)</h3><p class="muted" id="wait"></p><button id="go">Làm bài luyện tập</button></div>` : '');
+    (lesson.count ? `<div class="card readbar"><h3>Luyện tập (${lesson.count} câu, làm không giới hạn số lần)</h3><p class="muted" id="wait"></p><button id="go">Làm bài luyện tập</button></div>` : '');
   mathify(app); scrollTo(0, 0);
   $('#back').onclick = leaveLesson;
   if (!lesson.count) return;
   const paint = () => {
     $('#go').disabled = left > 0;
+    $('.readbar').classList.toggle('waiting', left > 0);
     $('#wait').textContent = left > 0 ? `⏳ Em đọc lý thuyết thêm ${Math.floor(left / 60)} phút ${left % 60} giây nữa để mở phần luyện tập.` : '✅ Em đã có thể làm bài.';
   };
   const sync = async () => {
