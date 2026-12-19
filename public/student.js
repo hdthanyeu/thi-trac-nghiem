@@ -16,12 +16,12 @@ async function home() {
   clearTimeout(queueTimer); stopReading(); cleanup();
   const h = me.name ? await api('home', { cls: me.cls }) : { lessons: [], exams: [] };
   const list = m => h.exams.filter(e => e.mode === m).map(e => `
-    <div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}${e.maxViolations ? ` · Rời màn hình ${e.maxViolations} lần sẽ bị thu bài` : ''}</div>
+    <div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} ${e.kind === 'code' ? 'bài lập trình' : 'câu'} · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}${e.maxViolations ? ` · Rời màn hình ${e.maxViolations} lần sẽ bị thu bài` : ''}</div>
     <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}" data-phone="${e.allowPhone ? 1 : ''}" data-closed="${e.closed ? 1 : ''}">${e.closed ? 'Xem điểm và đáp án' : e.waiting ? 'Vào phòng chờ' : m === 'exam' ? 'Vào thi / Xem kết quả' : 'Luyện tập'}</button>${e.waiting ? `<div class="muted">⏳ ${e.opensAt ? 'Bắt đầu lúc ' + new Date(e.opensAt).toLocaleString('vi') : 'Chờ giáo viên cho bắt đầu'}</div>` : ''}</div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>';
   const lessonCard = l => `<div class="card item"><b>${esc(l.title)}</b><div class="muted">${esc([l.subject, l.classes.length ? 'Lớp ' + l.classes.join(', ') : ''].filter(Boolean).join(' · '))}</div>
     ${l.count ? `<div class="muted">📝 ${l.count} câu luyện tập${l.readMinutes ? ` · đọc lý thuyết ${l.readMinutes} phút để mở` : ''}</div>` : ''}<button data-lesson="${l.id}">Xem bài</button></div>`;
   const practice = h.exams.filter(e => e.mode === 'practice');
-  const card = e => `<div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}</div>
+  const card = e => `<div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} ${e.kind === 'code' ? 'bài lập trình' : 'câu'} · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}</div>
     <button data-id="${e.id}" data-mon="" data-phone="1">Luyện tập</button></div>`;
   const content = match => {
     const ls = h.lessons.filter(match), ex = practice.filter(match);
@@ -29,7 +29,7 @@ async function home() {
   };
   const known = x => PROGRAMS.some(p => p[0] === x.program) && GRADES.includes(x.grade);
   const mini = l => `<button class="row" data-lesson="${l.id}"><span class="ico">${l.topic === 'ai' ? '🤖' : '📖'}</span><span><b>${esc(l.title)}</b><small>${l.deck ? '🎞 Bài giảng trình chiếu · ' : l.slideCount ? `🎞 ${l.slideCount} slide · ` : ''}${l.count ? `📝 ${l.count} câu luyện tập${l.readMinutes ? ` · đọc ${l.readMinutes} phút để mở` : ''}` : 'Tài liệu'}${l.subject ? ' · ' + esc(l.subject) : ''}</small></span></button>`;
-  const miniEx = e => `<button class="row" data-id="${e.id}" data-title="${esc(e.title)}" data-mon="" data-phone="1"><span class="ico">🧩</span><span><b>${esc(e.title)}</b><small>Đề luyện tập · ${e.count} câu</small></span></button>`;
+  const miniEx = e => `<button class="row" data-id="${e.id}" data-title="${esc(e.title)}" data-mon="" data-phone="1"><span class="ico">🧩</span><span><b>${esc(e.title)}</b><small>Đề luyện tập · ${e.count} ${e.kind === 'code' ? 'bài lập trình' : 'câu'}</small></span></button>`;
   const grade = (title, sub, match, cls = '') => {
     const ls = h.lessons.filter(match), ex = practice.filter(match), n = ls.length + ex.length;
     return `<div class="grade ${cls}" tabindex="0"><div class="gbtn"><b>${title}</b><small>${n ? n + ' nội dung' : 'Sắp có'}</small></div>
@@ -38,7 +38,7 @@ async function home() {
   // Phần thi: cùng cách chia chương trình và khối
   const tests = h.exams.filter(e => e.mode === 'exam');
   const testRow = e => `<button class="row" data-id="${e.id}" data-title="${esc(e.title)}" data-mon="${e.monitor ? 1 : ''}" data-phone="${e.allowPhone ? 1 : ''}" data-closed="${e.closed ? 1 : ''}"><span class="ico">${e.closed ? '📊' : e.waiting ? '⏳' : '📝'}</span><span><b>${esc(e.title)}</b>
-    <small>${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}</small>
+    <small>${esc(e.subject)} · ${e.count} ${e.kind === 'code' ? 'bài lập trình' : 'câu'} · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}</small>
     <small>${e.closed ? 'Đã đóng · bấm để xem điểm và đáp án' : e.waiting ? (e.opensAt ? 'Phòng chờ · bắt đầu lúc ' + new Date(e.opensAt).toLocaleString('vi') : 'Phòng chờ · chờ giáo viên cho bắt đầu') : 'Đang mở · bấm để vào thi / xem kết quả'}${e.monitor ? ' · giám sát màn hình' : ''}</small></span></button>`;
   // Thanh điều hướng: mục lớn → bảng menu chia theo chương trình và khối
   const normal = h.lessons.filter(l => l.topic !== 'ai'), aiLessons = h.lessons.filter(l => l.topic === 'ai');
@@ -249,7 +249,7 @@ function open_(data) {
   clearInterval(timer); clearInterval(saver);
   document.body.classList.remove('home');
   const local = store.get('ans:' + S.attemptId);
-  answers = S.questions.map((_, i) => local?.[i] ?? S.answers[i] ?? null);
+  answers = (S.kind === 'code' ? S.problems : S.questions).map((_, i) => local?.[i] ?? S.answers[i] ?? null);
   store.set('current', ids());
   $('#title').textContent = `${S.title} — ${S.name} (${S.cls})`;
   const offset = S.serverNow - Date.now();
@@ -262,6 +262,7 @@ function open_(data) {
     timer = setInterval(tick, 1000); tick();
   }
   if (S.monitor && !stream && !(isPhone && S.allowPhone)) return resumeGate();
+  if (S.kind === 'code') codeUI(); else {
   let lastType = '';
   app.innerHTML = `<div class="card nav">${S.questions.map((_, i) => `<button data-go="${i}">${i + 1}</button>`).join('')}</div>` +
     S.questions.map((q, j) => {
@@ -282,6 +283,7 @@ function open_(data) {
     lastWarn = Date.now(); // hộp thoại hỏi nộp bài không tính là rời màn hình
     if (ok) submit();
   };
+  }
   saver = setInterval(save, 30000);
   if (stream) {
     stream.getVideoTracks()[0].onended = () => { stream = null; violation(); clearInterval(saver); clearInterval(shooter); resumeGate(); };
@@ -334,7 +336,7 @@ async function violation() {
 document.addEventListener('visibilitychange', () => document.hidden && violation());
 window.addEventListener('blur', violation);
 document.addEventListener('fullscreenchange', () => !document.fullscreenElement && stream && violation());
-['copy', 'contextmenu'].forEach(t => document.addEventListener(t, e => S?.mode === 'exam' && e.preventDefault()));
+['copy', 'contextmenu'].forEach(t => document.addEventListener(t, e => S?.mode === 'exam' && !e.target.classList?.contains('src') && e.preventDefault()));
 
 async function submit() {
   if (submitting) return;
@@ -349,6 +351,12 @@ function cleanup() { clearInterval(timer); clearInterval(saver); clearInterval(s
 function showResult(r) {
   cleanup(); stopStream(); $('#warn')?.remove(); document.body.classList.remove('home'); if (document.fullscreenElement) document.exitFullscreen();
   const saved = ids();
+  if (r.kind === 'code') {
+    app.innerHTML = codeResult(r);
+    $('#home').onclick = () => { store.set('current', null); S = null; location.reload(); };
+    if ($('#again')) $('#again').onclick = async () => showResult((await api('resume', saved)).result);
+    return scrollTo(0, 0);
+  }
   const wait = r.review ? '' : r.answersPolicy === 'all' ? 'Đáp án sẽ mở khi tất cả thi xong.' : 'Giáo viên không công bố đáp án.';
   app.innerHTML = `<div class="card"><h2>Đã nộp bài</h2><p>${esc(r.name)} — ${esc(r.cls)}</p>${r.reason === 'violation' ? '<p class="err">Bài bị thu tự động do em rời màn hình thi quá số lần cho phép.</p>' : ''}<div class="score">${r.score}</div><p class="muted">${wait}</p>
     ${!r.review && r.answersPolicy === 'all' ? '<button id="again">Kiểm tra đáp án</button>' : ''}<button class="alt" id="home">Về trang chủ</button></div>` + (r.review ? answerView(r) : '');

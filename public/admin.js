@@ -37,18 +37,20 @@ async function load() {
 
 async function home() {
   await load();
-  app.innerHTML = '<button id="new">+ Tạo đề mới</button>' + data.exams.map(e => `<div class="card"><b>${esc(e.title)}</b>
-    <div class="muted">${e.mode === 'exam' ? 'Kiểm tra' : 'Ôn tập · ' + esc(groupName(e))} · ${esc(e.subject)} · ${e.count} câu · ${e.waiting ? '⏳ Phòng chờ' + (e.opensAt ? ', tự bắt đầu lúc ' + when(e.opensAt) : '') : e.open ? '🟢 Đang mở' : '⚪ Đang đóng'}</div>
+  app.innerHTML = '<button id="new">+ Tạo đề mới</button><button id="newcode" class="green">💻 Tạo đề lập trình</button><button id="judge" class="alt">⚙️ Máy chấm</button>' + data.exams.map(e => `<div class="card"><b>${esc(e.title)}</b>
+    <div class="muted">${e.kind === 'code' ? '💻 Lập trình' : e.mode === 'exam' ? 'Kiểm tra' : 'Ôn tập · ' + esc(groupName(e))} · ${esc(e.subject)} · ${e.count} ${e.kind === 'code' ? 'bài' : 'câu'} · ${e.waiting ? '⏳ Phòng chờ' + (e.opensAt ? ', tự bắt đầu lúc ' + when(e.opensAt) : '') : e.open ? '🟢 Đang mở' : '⚪ Đang đóng'}</div>
     <div data-id="${e.id}">${e.open ? '<button data-a="toggle">Đóng đề</button>' : e.mode === 'exam' ? '<button data-a="now" class="green">▶ Thi luôn</button><button data-a="together">👥 Thi cùng</button>' : '<button data-a="toggle">Mở đề</button>'}${e.waiting ? '<button data-a="go" class="red">▶ Bắt đầu thi ngay</button>' : ''}<button data-a="results" class="alt">Kết quả & giám sát</button>
     <button data-a="edit" class="alt">Sửa</button><button data-a="del" class="red">Xoá</button></div></div>`).join('');
   $('#new').onclick = () => edit();
+  $('#newcode').onclick = () => editCode();
+  $('#judge').onclick = guard(judgeSettings);
   app.querySelectorAll('[data-a]').forEach(b => b.onclick = guard(async () => {
     const id = b.parentElement.dataset.id, a = b.dataset.a;
     if (a === 'toggle') { await call('toggle', { id }); await home(); }
     if (a === 'now' || a === 'together') { await call('toggle', { id, how: a }); await home(); }
     if (a === 'go' && confirm('Cho học sinh trong phòng chờ bắt đầu làm bài ngay?')) { await call('startNow', { id }); await home(); }
     if (a === 'results') await results(id);
-    if (a === 'edit') edit((await call('getExam', { id })).exam);
+    if (a === 'edit') { const ex = (await call('getExam', { id })).exam; if (ex.kind === 'code') editCode(ex); else edit(ex); }
     if (a === 'del' && confirm('Xoá đề và toàn bộ kết quả?')) { await call('deleteExam', { id }); await home(); }
   }));
 }
@@ -380,7 +382,7 @@ async function classes() {
 async function results(id) {
   clearInterval(poll);
   const exam = data.exams.find(e => e.id === id);
-  app.innerHTML = `<div class="card"><h2>${esc(exam.title)}</h2><button id="ref">Làm mới</button><select id="pdfCls" style="width:auto"><option value="">Tất cả các lớp</option></select><button id="pdfAll">Lưu PDF bài làm</button><button class="alt" id="exp">Xuất Excel</button><button class="red" id="clr">Xoá toàn bộ kết quả</button><div id="queue"></div><p class="muted" id="sum"></p><div id="tbl"></div></div>
+  app.innerHTML = `<div class="card"><h2>${esc(exam.title)}</h2><button id="ref">Làm mới</button><select id="pdfCls" style="width:auto"><option value="">Tất cả các lớp</option></select><button id="pdfAll">Lưu PDF bài làm</button><button class="alt" id="exp">Xuất Excel</button>${exam.kind === 'code' ? '<button id="gradeP">Chấm bài chờ chấm</button><button class="alt" id="gradeAll">Chấm lại tất cả (khi đổi bộ test)</button><span class="muted" id="gradeMsg"></span>' : ''}<button class="red" id="clr">Xoá toàn bộ kết quả</button><div id="queue"></div><p class="muted" id="sum"></p><div id="tbl"></div></div>
     <div class="card ${exam.monitor ? '' : 'hide'}"><h3>Màn hình đang thi (ảnh mới sau khoảng 45 giây)</h3><p><button class="alt" id="pgPrev">← Trang trước</button> <b id="pgInfo"></b> <button class="alt" id="pgNext">Trang sau →</button></p><div class="shots" id="shots"></div></div>`;
   let rows = [], busy = false, page = 0;
   const turn = d => guard(async () => { page += d; await refresh(); });
@@ -405,7 +407,7 @@ async function results(id) {
       const missing = roster.filter(s => !rows.some(r => r.cls === s.cls && r.code === s.code));
       $('#sum').textContent = `Đã nộp ${rows.filter(r => r.submittedAt).length} · Đang làm ${rows.filter(r => !r.submittedAt).length} · Chưa vào ${missing.length}` + (missing.length && missing.length <= 30 ? ': ' + missing.map(s => `${s.name} (${s.cls})`).join(', ') : '');
       $('#tbl').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ tên</th><th>Đã làm</th><th>Điểm</th><th>Rời màn hình</th><th>Máy</th><th></th></tr>${rows.map(r => `<tr><td>${esc(r.cls)}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${r.answered}/${r.total}</td><td>${r.score ?? 'đang làm'}${r.edited ? ' <i title="Giáo viên đã chỉnh sửa">✏️</i>' : ''}</td><td class="${r.violations ? 'err' : ''}">${r.violations}${r.reason === 'violation' ? ' ⛔ đã thu' : ''}</td><td>${r.phone ? '📱 ' : '💻 '}${esc(r.device)}</td>
-        <td>${r.submittedAt ? `<button data-v="${r.id}">Xem / Sửa</button><button data-p="${r.id}">PDF</button>` : `<button data-f="${r.id}">Thu bài</button>`}<button class="alt" data-r="${r.id}">Cho thi lại</button></td></tr>`).join('')}</table>`;
+        <td>${r.submittedAt ? `<button data-v="${r.id}">Xem / Sửa</button>${exam.kind === 'code' ? '' : `<button data-p="${r.id}">PDF</button>`}` : `<button data-f="${r.id}">Thu bài</button>`}<button class="alt" data-r="${r.id}">Cho thi lại</button></td></tr>`).join('')}</table>`;
       $('#tbl').querySelectorAll('[data-v]').forEach(b => b.onclick = guard(() => paper(id, b.dataset.v)));
       $('#tbl').querySelectorAll('[data-p]').forEach(b => b.onclick = guard(() => { const r = rows.find(x => x.id === b.dataset.p); return printPapers(id, [b.dataset.p], '', r ? r.cls + ' - ' + r.name + ' - ' + exam.title : ''); }));
       $('#tbl').querySelectorAll('[data-f]').forEach(b => b.onclick = guard(async () => { await call('forceSubmit', { id, attemptId: b.dataset.f }); await refresh(); }));
@@ -431,6 +433,11 @@ async function results(id) {
   });
   $('#pgPrev').onclick = turn(-1); $('#pgNext').onclick = turn(1);
   $('#exp').onclick = guard(async () => exportResults(rows));
+  if (exam.kind === 'code') {
+    $('#pdfCls').classList.add('hide'); $('#pdfAll').classList.add('hide');
+    const grade = all => guard(async () => { if (all && !confirm('Chấm lại toàn bộ bài đã nộp bằng bộ test hiện tại? Điểm sửa tay sẽ bị thay bằng điểm máy chấm.')) return; await gradeLoop(id, all, m => $('#gradeMsg').textContent = m); $('#gradeMsg').textContent = 'Đã chấm xong.'; await refresh(); });
+    $('#gradeP').onclick = grade(false); $('#gradeAll').onclick = grade(true);
+  }
   $('#clr').onclick = guard(async () => { if (confirm('Xoá toàn bộ bài làm của đề này?')) { await call('clearResults', { id }); await refresh(); } });
   await refresh();
 }
@@ -719,6 +726,7 @@ async function paper(id, attemptId) {
   clearInterval(poll);
   const d = await call('papers', { id, attemptIds: [attemptId] }), p = d.papers[0];
   if (!p) return alert('Không tìm thấy bài đã nộp.');
+  if (d.kind === 'code') return codePaperView(id, d, p);
   const sel = (v, val, label) => `<option value="${val}" ${v === val ? 'selected' : ''}>${label}</option>`;
   app.innerHTML = `<button class="alt" id="back">← Kết quả</button><div class="card"><h2>${esc(p.name)} — ${esc(p.cls)}</h2>
     <p>Điểm hiện tại: <b>${p.score}</b>${p.edited ? ` (điểm gốc ${p.original.score}; sửa lúc ${when(p.edited.at)}: ${esc(p.edited.note)})` : ''}</p></div>` +

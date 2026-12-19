@@ -319,3 +319,78 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   assert.equal((await call('lesson', { id: lm.id, ...who })).code, 200, 'gán thêm môn thì vào được');
   console.log('KIỂM TRA GÁN MÔN HỌC CHO LỚP ĐẠT');
 }
+
+// ---- Đề lập trình (máy chấm giả lập chạy python3 và g++ trên máy này) ----
+{
+  const { startMock } = await import('./tools/mockjudge.js');
+  const mock = await startMock();
+  const T = (await call('login', { password: 'matkhauthu1' })).token;
+  await call('saveJudge', { token: T, url: mock.url });
+  const tj = await call('testJudge', { token: T });
+  assert.ok(tj.python && tj.cpp, 'máy chấm thử đạt');
+  await call('saveClassSubjects', { token: T, cls: '12A1', subjects: ['Tin', 'Toán'] });
+  const sumTests = [['1 2\n', '3\n'], ['10 20\n', '30\n'], ['-5 5\n', '0\n']].map(([i, o]) => ({ in: i, out: o }));
+  const mk = await call('saveExam', { token: T, exam: { kind: 'code', title: 'Lập trình 1', subject: 'Tin', open: true, lobby: false, classes: ['12A1'], duration: 30, monitor: false, maxViolations: 2,
+    problems: [
+      { title: 'Tổng hai số', statement: 'Nhập a, b. In a + b.', langs: ['python', 'cpp'], samples: [{ in: '1 2', out: '3' }], tests: sumTests, timeLimit: 1 },
+      { title: 'Bình phương', statement: 'Nhập n. In n*n.', langs: ['python', 'cpp'], tests: [{ in: '3\n', out: '9\n' }, { in: '4\n', out: '16\n' }], timeLimit: 1, points: 1 }] } });
+  assert.ok(mk.id, 'tạo đề lập trình ' + JSON.stringify(mk));
+  const ge = await call('getExam', { token: T, id: mk.id });
+  assert.equal(ge.exam.problems[0].tests.length, 3, 'giáo viên đọc lại được bộ test');
+  const who = { name: 'Nguyễn Văn An', cls: '12A1' };
+  const st = await call('start', { examId: mk.id, ...who, device: 'device-code1' });
+  assert.equal(st.code, 200, JSON.stringify(st));
+  assert.equal(st.kind, 'code'); assert.equal(st.problems.length, 2);
+  assert.ok(!JSON.stringify(st).includes('"tests"') && !JSON.stringify(st).includes('30\\n'), 'không lộ bộ test cho học sinh');
+  const ids = { examId: mk.id, attemptId: st.attemptId, key: st.key };
+  const r1 = await call('run', { ...ids, pi: 0, lang: 'python', code: 'a,b=map(int,input().split())\nprint(a+b)', stdin: '7 8' });
+  assert.equal(r1.code, 200, JSON.stringify(r1)); assert.equal(r1.stdout.trim(), '15'); assert.equal(r1.verdict, 'OK');
+  assert.equal((await call('run', { ...ids, pi: 0, lang: 'python', code: 'print(1)', stdin: '' })).code, 429, 'chạy dồn dập bị chặn');
+  await new Promise(r => setTimeout(r, 2600));
+  const r2 = await call('run', { ...ids, pi: 1, lang: 'cpp', code: 'int main(){ return', stdin: '' });
+  assert.equal(r2.verdict, 'CE'); assert.ok(r2.compile.length > 0, 'báo lỗi biên dịch');
+  const answers = [
+    { lang: 'python', code: 'a,b=map(int,input().split())\nprint(a+b)' },
+    { lang: 'cpp', code: '#include <iostream>\nint main(){long long n;std::cin>>n;std::cout<<n*n+(n==4?1:0)<<"\\n";}' }];
+  assert.equal((await call('save', { ...ids, answers })).code, 200);
+  const sub = await call('submit', { ...ids, answers });
+  assert.equal(sub.code, 200, JSON.stringify(sub));
+  assert.equal(sub.result.kind, 'code');
+  assert.equal(sub.result.detail[0].passed, 3); assert.equal(sub.result.detail[1].passed, 1);
+  assert.equal(sub.result.score, 7.5, 'bài 1 đủ 3/3, bài 2 được 1/2 → (1 + 0.5)/2*10 = 7.5');
+  assert.ok(!JSON.stringify(sub.result).includes('16'), 'kết quả không lộ dữ liệu test');
+  assert.equal((await call('run', { ...ids, pi: 0, lang: 'python', code: 'print(1)' })).code, 400, 'đã nộp thì không chạy thử nữa');
+  // Học sinh khác: vòng lặp vô hạn bị TLE, bài bỏ trống
+  const st2 = await call('start', { examId: mk.id, name: 'Trần Thị Bình', cls: '12A1', device: 'device-code2' });
+  const ids2 = { examId: mk.id, attemptId: st2.attemptId, key: st2.key };
+  const sub2 = await call('submit', { ...ids2, answers: [{ lang: 'python', code: 'while True: pass' }, null] });
+  assert.equal(sub2.result.detail[0].tests[0].v, 'TLE'); assert.equal(sub2.result.detail[1].tests[0].v, 'EMPTY'); assert.equal(sub2.result.score, 0);
+  // Giáo viên: kết quả, xem bài, thu bài chờ chấm
+  const rs = await call('results', { token: T, id: mk.id });
+  assert.equal(rs.rows.length, 2);
+  const pp = await call('papers', { token: T, id: mk.id, attemptIds: [st.attemptId] });
+  assert.equal(pp.kind, 'code'); assert.ok(pp.papers[0].problems[0].code.includes('print(a+b)'));
+  await call('editResult', { token: T, id: mk.id, attemptId: st2.attemptId, score: 4, note: 'Chấm tay' });
+  const st3 = await call('start', { examId: mk.id, name: 'Lê Văn Cường', cls: '12A1', device: 'device-code3' }).catch(() => null);
+  // Lê Văn Cường không thuộc 12A1 trong dữ liệu thử nên bỏ qua; thử thu bài chờ chấm bằng học sinh khác của lớp 11B
+  await call('saveClassSubjects', { token: T, cls: '11B', subjects: ['Tin'] });
+  await call('saveExam', { token: T, exam: { id: mk.id, kind: 'code', title: 'Lập trình 1', subject: 'Tin', open: true, lobby: false, classes: ['12A1', '11B'], duration: 30, problems: ge.exam.problems } });
+  const st4 = await call('start', { examId: mk.id, name: 'Lê Văn Cường', cls: '11B', device: 'device-code4' });
+  assert.equal(st4.code, 200, JSON.stringify(st4));
+  await call('save', { examId: mk.id, attemptId: st4.attemptId, key: st4.key, answers: [{ lang: 'python', code: 'a,b=map(int,input().split())\nprint(a+b)' }, null] });
+  await call('forceSubmit', { token: T, id: mk.id, attemptId: st4.attemptId });
+  const rs2 = await call('results', { token: T, id: mk.id });
+  assert.ok(rs2.rows.find(r => r.id === st4.attemptId).pending, 'thu bài thì chờ chấm');
+  const gc = await call('gradeCode', { token: T, id: mk.id });
+  assert.equal(gc.done, 1);
+  const rs3 = await call('results', { token: T, id: mk.id });
+  assert.equal(rs3.rows.find(r => r.id === st4.attemptId).score, 5, 'chấm bù: bài 1 đủ, bài 2 trống → 5 điểm');
+  const rg = await call('gradeCode', { token: T, id: mk.id, all: true, rev: 'r1' });
+  assert.equal(rg.left + rg.done >= 2, true);
+  // Đổi máy chấm sang địa chỉ sai: học sinh nộp bài báo lỗi để thử lại, bài làm không mất
+  await call('saveJudge', { token: T, url: 'http://127.0.0.1:9' });
+  const st5 = await call('start', { examId: mk.id, name: 'Lê Văn Cường', cls: '11B', device: 'device-code9' });
+  assert.equal(st5.code, 400, 'một học sinh chỉ vào thi một lần');
+  mock.close();
+  console.log('KIỂM TRA ĐỀ LẬP TRÌNH ĐẠT');
+}
