@@ -101,8 +101,8 @@ function embedUrl(raw) {
   if (/\.pptx?($|[?#])/i.test(u) && !/officeapps\.live\.com/.test(u)) return 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(u);
   return u;
 }
-const embedView = l => `<div class="deck embedded"><div class="eframe"><iframe src="${esc(l.embed)}" allowfullscreen allow="fullscreen" loading="lazy" title="Bài giảng"></iframe></div>
-  <div class="dctl"><button type="button" class="alt dfull">⛶ Toàn màn hình</button><a class="btnlink" href="${esc(l.embed)}" target="_blank" rel="noopener">↗ Mở ở cửa sổ mới</a></div></div>`;
+const embedView = l0 => { const l = { ...l0, embed: embedUrl(l0.embed) || l0.embed }; return `<div class="deck embedded"><div class="eframe"><iframe src="${esc(l.embed)}" allowfullscreen allow="fullscreen" loading="lazy" title="Bài giảng"></iframe></div>
+  <div class="dctl"><button type="button" class="alt dfull">⛶ Toàn màn hình</button><a class="btnlink" href="${esc(l.embed)}" target="_blank" rel="noopener">↗ Mở ở cửa sổ mới</a></div></div>`; };
 const deckView = l => l.embed ? embedView(l) : !l.slides?.length ? '' : `<div class="deck" tabindex="0"><div class="dbar"><b class="dcount">1 / ${l.slides.length}</b><div class="dprog"><i></i></div></div>
   <div class="stage">${l.slides.map((s, i) => `<section class="slide${i ? '' : ' on'}">${s.title ? `<h3>${esc(s.title)}</h3>` : ''}<div class="sbody">${rich(s.body, l.images)}</div></section>`).join('')}</div>
   <div class="dctl"><button type="button" class="alt dprev">← Slide trước</button><button type="button" class="alt dfull">⛶ Toàn màn hình</button><button type="button" class="dnext">Slide tiếp →</button></div></div>`;
