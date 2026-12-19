@@ -75,7 +75,7 @@ async function home() {
     e.preventDefault();
     const err = $('#err'); err.textContent = '';
     try {
-      const { home: first, ...who } = await api('signin', { name: $('#name').value, cls: $('#cls').value, code: $('#code').value });
+      const { home: first, ...who } = await api('signin', { name: $('#name').value, cls: $('#cls').value, code: $('#codeBox').classList.contains('hide') ? '' : $('#code').value });
       Object.assign(me, who); window.__h0 = Promise.resolve(first);
       const rem = $('#rem').checked; store.set('last', rem ? { name: me.name, cls: me.cls, code: me.code } : null);
       saveMe(rem); await home();
@@ -89,7 +89,7 @@ async function home() {
     $('#name').enterKeyHint = 'next'; $('#cls').enterKeyHint = 'go'; $('#code').enterKeyHint = 'go';
     $('#name').onkeydown = e => { if (e.key === 'Enter' && !$('#cls').value.trim()) { e.preventDefault(); $('#cls').focus(); } };
     const last = store.get('last');
-    if (last) { $('#name').value = last.name || ''; $('#cls').value = last.cls || ''; $('#code').value = last.code || ''; }
+    if (last) { $('#name').value = last.name || ''; $('#cls').value = last.cls || ''; }
     if (matchMedia('(hover:hover)').matches) $('#name').focus();
   }
   // Rê chuột để mở menu; trên điện thoại chạm để mở/đóng
