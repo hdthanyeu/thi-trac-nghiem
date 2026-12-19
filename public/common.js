@@ -89,6 +89,10 @@ function embedUrl(raw) {
   let u = String(raw || '').trim();
   const fr = /<iframe[^>]*\ssrc=["']([^"']+)["']/i.exec(u); if (fr) u = fr[1].replace(/&amp;/g, '&');
   if (!u) return '';
+  // Tệp PowerPoint trên Google Drive: mặc định chiếu bằng PowerPoint trực tuyến (giữ hiệu ứng); gõ "xem:" trước liên kết để dùng trình xem của Drive
+  const dr = /^(xem:)?\s*https?:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?[^#]*?id=)([\w-]{15,})/i.exec(u);
+  if (dr) return dr[1] ? `https://drive.google.com/file/d/${dr[2]}/preview` : 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent('https://drive.google.com/uc?export=download&id=' + dr[2]);
+  if (/drive\.google\.com\/drive\/(u\/\d+\/)?folders/i.test(u)) return '';
   if (!/^https?:\/\//i.test(u)) u = location.origin + '/bai-giang/' + encodeURIComponent(u.replace(/^\/?(bai-giang\/)?/, ''));
   u = u.replace(/^http:/i, 'https:');
   let g;

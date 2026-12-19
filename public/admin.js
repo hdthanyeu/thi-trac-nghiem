@@ -429,7 +429,7 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
   const pinfo = () => { $('#pinfo').innerHTML = slides.length ? `<b>Đã có bài giảng ${slides.length} slide.</b> Bấm "Xem trước" để kiểm tra.` : ''; $('#pdrop').classList.toggle('hide', !slides.length); };
   const topicUi = () => ['program', 'grade'].forEach(id => $('#' + id).parentElement.classList.toggle('hide', $('#topic').value === 'ai'));
   $('#topic').onchange = topicUi; topicUi(); pinfo();
-  $('#embed').oninput = () => { const u = embedUrl($('#embed').value); $('#einfo').textContent = u ? '✓ Sẽ chiếu: ' + u.slice(0, 110) + (u.length > 110 ? '…' : '') : ''; };
+  $('#embed').oninput = () => { const u = embedUrl($('#embed').value), raw = $('#embed').value; if (/drive\.google\.com\/drive\/(u\/\d+\/)?folders/i.test(raw)) { $('#einfo').innerHTML = '<span class="err">✗ Đây là liên kết của THƯ MỤC. Hãy mở thư mục, bấm chuột phải vào đúng tệp bài giảng → Chia sẻ → Sao chép đường liên kết, rồi dán vào đây.</span>'; return; } $('#einfo').textContent = u ? '✓ Sẽ chiếu: ' + u.slice(0, 110) + (u.length > 110 ? '…' : '') : ''; };
   $('#embed').oninput();
   $('#pptx').onchange = guard(async e => {
     const f = e.target.files[0]; if (!f) return;
