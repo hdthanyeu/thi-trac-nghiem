@@ -407,7 +407,7 @@ async function results(id) {
       $('#tbl').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ tên</th><th>Đã làm</th><th>Điểm</th><th>Rời màn hình</th><th>Máy</th><th></th></tr>${rows.map(r => `<tr><td>${esc(r.cls)}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${r.answered}/${r.total}</td><td>${r.score ?? 'đang làm'}${r.edited ? ' <i title="Giáo viên đã chỉnh sửa">✏️</i>' : ''}</td><td class="${r.violations ? 'err' : ''}">${r.violations}${r.reason === 'violation' ? ' ⛔ đã thu' : ''}</td><td>${r.phone ? '📱 ' : '💻 '}${esc(r.device)}</td>
         <td>${r.submittedAt ? `<button data-v="${r.id}">Xem / Sửa</button><button data-p="${r.id}">PDF</button>` : `<button data-f="${r.id}">Thu bài</button>`}<button class="alt" data-r="${r.id}">Cho thi lại</button></td></tr>`).join('')}</table>`;
       $('#tbl').querySelectorAll('[data-v]').forEach(b => b.onclick = guard(() => paper(id, b.dataset.v)));
-      $('#tbl').querySelectorAll('[data-p]').forEach(b => b.onclick = guard(() => printPapers(id, [b.dataset.p])));
+      $('#tbl').querySelectorAll('[data-p]').forEach(b => b.onclick = guard(() => { const r = rows.find(x => x.id === b.dataset.p); return printPapers(id, [b.dataset.p], '', r ? r.cls + ' - ' + r.name + ' - ' + exam.title : ''); }));
       $('#tbl').querySelectorAll('[data-f]').forEach(b => b.onclick = guard(async () => { await call('forceSubmit', { id, attemptId: b.dataset.f }); await refresh(); }));
       $('#tbl').querySelectorAll('[data-r]').forEach(b => b.onclick = guard(async () => { if (confirm('Xoá bài này và cho thi lại?')) { await call('allowRetake', { id, attemptId: b.dataset.r }); await refresh(); } }));
       const all = rows.filter(r => !r.submittedAt), pages = Math.max(1, Math.ceil(all.length / 30));
@@ -661,22 +661,52 @@ function paperHtml(d, p) {
 }
 
 // Mở hộp thoại in của trình duyệt, chọn "Lưu dưới dạng PDF"
-async function printPapers(id, attemptIds, cls) {
-  let area = $('#print');
-  if (!area) { area = document.createElement('div'); area.id = 'print'; document.body.append(area); }
-  area.innerHTML = '';
-  let d;
-  for (let i = 0; i < attemptIds.length; i += 40) {
-    d = await call('papers', { id, attemptIds: attemptIds.slice(i, i + 40) });
-    area.insertAdjacentHTML('beforeend', d.papers.map(p => paperHtml(d, p)).join(''));
+// Tạo PDF ngay trong trình duyệt rồi mở hộp thoại "Lưu thành" để chọn thư mục (Chrome, Edge).
+// Trình duyệt không hỗ trợ thì tải về thư mục tải xuống.
+async function printPapers(id, attemptIds, cls, label) {
+  const exam = data.exams.find(e => e.id === id);
+  const fname = ((label || `Bài làm - ${cls ? 'Lớp ' + cls + ' - ' : ''}${exam.title}`) + '.pdf').replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ');
+  let handle = null;
+  if (window.showSaveFilePicker) {
+    try { handle = await showSaveFilePicker({ suggestedName: fname, types: [{ description: 'Tệp PDF', accept: { 'application/pdf': ['.pdf'] } }] }); }
+    catch (e) { if (e.name === 'AbortError') return; handle = null; }
   }
-  if (!d?.papers.length && !area.children.length) return alert('Không có bài đã nộp.');
-  mathify(area);
-  await Promise.all([...area.querySelectorAll('img')].map(i => i.decode().catch(() => {})));
-  const old = document.title, one = attemptIds.length === 1 && d.papers[0];
-  document.title = (one ? `${one.cls} - ${one.name} - ${d.title}` : `Bài làm - ${cls ? 'Lớp ' + cls + ' - ' : ''}${d.title}`).replace(/[\\/:*?"<>|]/g, ' ');
-  addEventListener('afterprint', () => { document.title = old; }, { once: true });
-  print();
+  const wait = document.createElement('div');
+  wait.style.cssText = 'position:fixed;inset:0;background:#000a;color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px;z-index:99;text-align:center';
+  document.body.append(wait);
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:-10000px;top:0;width:760px;background:#fff;padding:0';
+  document.body.append(host);
+  try {
+    if (!window.html2canvas || !window.jspdf) throw new Error('Chưa tải được thư viện tạo PDF. Kiểm tra mạng rồi thử lại.');
+    const pdf = new jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+    const W = 210, H = 297, M = 10;
+    let first = true, done = 0;
+    for (let i = 0; i < attemptIds.length; i += 10) {
+      const d = await call('papers', { id, attemptIds: attemptIds.slice(i, i + 10) });
+      for (const p of d.papers) {
+        wait.textContent = `Đang tạo PDF… ${++done}/${attemptIds.length}`;
+        host.innerHTML = paperHtml(d, p); mathify(host);
+        await Promise.all([...host.querySelectorAll('img')].map(im => im.decode().catch(() => {})));
+        await new Promise(r => setTimeout(r, 30));
+        const el = host.firstElementChild, cv = await html2canvas(el, { scale: 1.6, backgroundColor: '#fff', useCORS: true });
+        const pw = W - 2 * M, ph = H - 2 * M, pxPerPage = Math.floor(cv.width * ph / pw);
+        for (let y = 0; y < cv.height; y += pxPerPage) {
+          const part = document.createElement('canvas'), h = Math.min(pxPerPage, cv.height - y);
+          part.width = cv.width; part.height = h;
+          part.getContext('2d').drawImage(cv, 0, y, cv.width, h, 0, 0, cv.width, h);
+          if (!first) pdf.addPage(); first = false;
+          pdf.addImage(part.toDataURL('image/jpeg', 0.8), 'JPEG', M, M, pw, h * pw / cv.width);
+        }
+      }
+    }
+    if (first) throw new Error('Không có bài đã nộp.');
+    const blob = pdf.output('blob');
+    if (handle) { const w = await handle.createWritable(); await w.write(blob); await w.close(); }
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+    wait.remove(); alert('Đã lưu: ' + (handle?.name || fname));
+  } catch (e) { alert(e.message); }
+  finally { wait.remove(); host.remove(); }
 }
 
 async function paper(id, attemptId) {
