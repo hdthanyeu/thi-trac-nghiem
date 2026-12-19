@@ -336,7 +336,7 @@ async function violation() {
 document.addEventListener('visibilitychange', () => document.hidden && violation());
 window.addEventListener('blur', violation);
 document.addEventListener('fullscreenchange', () => !document.fullscreenElement && stream && violation());
-['copy', 'contextmenu'].forEach(t => document.addEventListener(t, e => S?.mode === 'exam' && !e.target.classList?.contains('src') && e.preventDefault()));
+['copy', 'contextmenu'].forEach(t => document.addEventListener(t, e => S?.mode === 'exam' && !e.target.closest?.('.CodeMirror, .src') && e.preventDefault()));
 
 async function submit() {
   if (submitting) return;

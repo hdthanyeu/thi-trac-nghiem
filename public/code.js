@@ -3,44 +3,136 @@ const LANG = { python: 'Python', cpp: 'C++' };
 const TEMPLATE = { python: '', cpp: '#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    \n    return 0;\n}\n' };
 const VERDICT = { AC: ['✓ Đúng', 'ok'], WA: ['✗ Sai kết quả', 'bad'], TLE: ['⏱ Quá thời gian', 'bad'], RE: ['⚠ Lỗi khi chạy', 'bad'], MLE: ['⚠ Quá bộ nhớ', 'bad'], CE: ['⚠ Lỗi biên dịch', 'bad'], EMPTY: ['Chưa làm', 'bad'], ERR: ['⚠ Lỗi máy chấm', 'bad'] };
 
+// ---- Trình soạn code (CodeMirror 5) có gợi ý lệnh ----
+let cmLoad;
+const loadCM = () => cmLoad ||= new Promise(ok => {
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = '/cm/cm.css?v=1'; document.head.append(css);
+  const e = document.createElement('script'); e.src = '/cm/cm.js?v=1'; e.onload = () => ok(!!window.CodeMirror); e.onerror = () => ok(false); document.head.append(e);
+});
+const W = s => s.split(/\s+/).filter(Boolean);
+const HINT = {
+  cpp: W(`alignas auto bool break case catch char class const constexpr continue default delete do double else enum explicit extern false float for friend goto if inline int long namespace new noexcept nullptr operator private protected public register return short signed sizeof static struct switch template this throw true try typedef typename union unsigned using virtual void volatile while
+  #include #define #ifdef #ifndef #endif #pragma
+  bits/stdc++.h iostream cstdio cstdlib cstring cmath algorithm vector string map set unordered_map unordered_set queue stack deque list bitset numeric fstream sstream iomanip climits cctype ctime cassert functional utility tuple array random chrono
+  std cin cout cerr endl getline printf scanf puts gets fgets sscanf sprintf freopen fopen fclose fscanf fprintf getchar putchar ios sync_with_stdio tie ifstream ofstream stringstream istringstream ostringstream setprecision fixed setw setfill
+  vector pair make_pair map multimap set multiset unordered_map unordered_set queue priority_queue stack deque list bitset string to_string stoi stol stoll stod size_t int64_t uint64_t long ll ull
+  sort stable_sort reverse unique lower_bound upper_bound binary_search max min swap abs fill memset memcpy accumulate iota next_permutation prev_permutation max_element min_element count find find_if for_each all_of any_of none_of nth_element partial_sum gcd lcm
+  sqrt pow floor ceil round fabs log log2 log10 exp sin cos tan atan2 hypot INT_MAX INT_MIN LLONG_MAX LLONG_MIN
+  push_back pop_back emplace_back emplace insert erase clear empty size begin end rbegin rend front back top push pop first second substr find_first_of c_str length resize reserve assign count at swap data`),
+  python: W(`and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield None True False
+  print input int float str list dict set tuple bool len range enumerate zip map filter sum min max abs sorted reversed round pow divmod any all open isinstance type chr ord bin hex oct id iter next repr format
+  append extend insert remove pop clear index count sort reverse copy keys values items get update setdefault add discard union intersection difference split join strip lstrip rstrip replace upper lower title startswith endswith find rfind isdigit isalpha isalnum format read readline readlines write writelines close splitlines
+  sys stdin stdout readline math sqrt floor ceil gcd lcm factorial pi inf log log2 log10 sin cos tan fabs comb perm isqrt collections deque Counter defaultdict OrderedDict heapq heappush heappop heapify bisect bisect_left bisect_right itertools permutations combinations product accumulate functools reduce lru_cache random randint choice shuffle sample`)
+};
+const SNIP = {
+  cpp: { for: 'for (int i = 0; i < n; i++) {\n    \n}', while: 'while () {\n    \n}', if: 'if () {\n    \n}', main: 'int main() {\n    \n    return 0;\n}', '#include': '#include <>', freopen: 'freopen("INPUT.INP", "r", stdin);\nfreopen("OUTPUT.OUT", "w", stdout);' },
+  python: { for: 'for i in range(n):\n    ', while: 'while :\n    ', if: 'if :\n    ', def: 'def ():\n    ', main: 'def main():\n    \n\nmain()' }
+};
+function hintFn(lang) {
+  return cm => {
+    const cur = cm.getCursor(), line = cm.getLine(cur.line), end = cur.ch; let st = end;
+    while (st > 0 && /[\w#]/.test(line[st - 1])) st--;
+    const word = line.slice(st, end); if (!word) return null;
+    const lw = word.toLowerCase(), set = new Map();
+    const inc = /^\s*#\s*include\s*[<"]\w*$/.test(line.slice(0, end));
+    const add = (w, kind) => { if (w !== word && w.toLowerCase().startsWith(lw) && !set.has(w)) set.set(w, kind); };
+    (HINT[lang] || []).forEach(w => add(w, 'k'));
+    (cm.getValue().match(/[A-Za-z_]\w{2,}/g) || []).forEach(w => add(w, 'v'));
+    const list = [...set].sort((a, b) => (a[1] === b[1] ? a[0].length - b[0].length : a[1] === 'k' ? -1 : 1)).slice(0, 30).map(([w, k]) => {
+      const sn = SNIP[lang]?.[w];
+      return { text: inc ? w : (sn || w), displayText: (sn ? w + '  ⟨mẫu⟩' : w), className: 'hint-' + k, render: el => { el.textContent = sn ? w + '  ⟨mẫu lệnh⟩' : w; }, hint: sn ? (c, d) => { const t = d.text; c.replaceRange(t, { line: cur.line, ch: st }, { line: cur.line, ch: end }); const i = t.indexOf('()') >= 0 ? t.indexOf('()') + 1 : t.indexOf('\n    \n') >= 0 ? t.indexOf('\n    \n') + 5 : -1; if (i >= 0) { const base = c.indexFromPos({ line: cur.line, ch: st }); c.setCursor(c.posFromIndex(base + i)); } } : undefined };
+    });
+    return list.length ? { list, from: { line: cur.line, ch: st }, to: { line: cur.line, ch: end }, completeSingle: false } : null;
+  };
+}
+
 function codeUI() {
-  let cur = 0, busy = false;
+  let cur = 0, busy = false, view = 'split', fs = +store.get('cfs') || 15, zm = +store.get('czm') || 100, cm = null;
   const probs = S.problems;
   const saveLocal = () => { dirty = true; store.set('ans:' + S.attemptId, answers); };
   const entry = i => answers[i] ||= { lang: probs[i].langs[0], code: TEMPLATE[probs[i].langs[0]] || '' };
-  app.innerHTML = `<div class="codewrap">
-    <div class="card nav">${probs.map((p, i) => `<button data-p="${i}">Bài ${i + 1}</button>`).join('')}</div>
-    <div class="codecols"><section class="card cstate" id="stmt"></section>
-    <section class="card ceditor"><div class="crow"><label>Ngôn ngữ <select id="lang"></select></label><span class="muted" id="status">Bài làm được lưu tự động.</span></div>
-      <textarea id="src" class="src" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea>
-      <label>Dữ liệu nhập khi chạy thử<textarea id="stdin" class="stdin" spellcheck="false"></textarea></label>
-      <div class="crow"><button id="run">▶ Chạy thử</button><button id="submit" class="alt">Nộp bài</button></div>
-      <pre class="cout" id="out">Kết quả chạy thử sẽ hiện ở đây.</pre></section></div></div>`;
   const stdins = probs.map(p => p.samples?.[0]?.in || '');
+  const modeOf = l => l === 'cpp' ? 'text/x-c++src' : 'python';
+  app.innerHTML = `<div class="codewrap v-split" id="cw">
+    <section class="cpane" id="pstmt"><div class="ctool"><b>Đề bài</b><span id="tabs"></span><span class="sp"></span>
+      <button class="mini" id="zo" title="Thu nhỏ đề">−</button><span id="zp" class="zp">100%</span><button class="mini" id="zi" title="Phóng to đề">+</button><button class="mini" id="zf" title="Vừa chiều rộng">⇔</button>
+      <button class="mini" id="mx1" title="Phóng to khung đề / thu về">⛶</button></div>
+      <div class="cscroll" id="stmt"></div></section>
+    <section class="cpane" id="pcode"><div class="ctool"><label>Ngôn ngữ <select id="lang"></select></label><span class="muted" id="status">Tự động lưu.</span><span class="sp"></span>
+      <button class="mini" id="fo" title="Chữ nhỏ lại">A−</button><button class="mini" id="fi" title="Chữ to lên">A+</button>
+      <button class="mini" id="mx2" title="Phóng to khung code / thu về">⛶</button></div>
+      <div class="cscroll ccol"><div id="edwrap" class="edwrap"><textarea id="src" class="src" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea></div>
+        <div class="cbot"><label>Dữ liệu nhập khi chạy thử<textarea id="stdin" class="stdin" spellcheck="false"></textarea></label>
+        <div class="crow"><button id="run">▶ Chạy thử</button><button id="submit" class="alt">Nộp bài</button></div>
+        <pre class="cout" id="out">Kết quả chạy thử sẽ hiện ở đây.</pre></div></div></section></div>`;
+  const setView = v => { view = v; $('#cw').className = 'codewrap v-' + v; $('#mx1').textContent = v === 'stmt' ? '🗗' : '⛶'; $('#mx2').textContent = v === 'code' ? '🗗' : '⛶'; cm && setTimeout(() => cm.refresh(), 30); };
+  $('#mx1').onclick = () => setView(view === 'stmt' ? 'split' : 'stmt');
+  $('#mx2').onclick = () => setView(view === 'code' ? 'split' : 'code');
+  const applyFs = () => { $('#edwrap').style.setProperty('--fs', fs + 'px'); store.set('cfs', fs); cm && cm.refresh(); };
+  $('#fo').onclick = () => { fs = Math.max(10, fs - 1); applyFs(); }; $('#fi').onclick = () => { fs = Math.min(32, fs + 1); applyFs(); };
+  const applyZm = () => { $('#zp').textContent = zm + '%'; store.set('czm', zm); const el = $('#stmt .zoomable'); if (el) el.style.setProperty('--z', zm / 100); };
+  $('#zo').onclick = () => { zm = Math.max(50, zm - 10); applyZm(); }; $('#zi').onclick = () => { zm = Math.min(300, zm + 10); applyZm(); };
+  $('#zf').onclick = () => { zm = 100; applyZm(); };
+  $('#tabs').innerHTML = probs.length > 1 ? probs.map((p, i) => `<button class="mini tab" data-p="${i}">Bài ${i + 1}</button>`).join('') : '';
+  const sanitize = html => {
+    const d = new DOMParser().parseFromString(html, 'text/html');
+    d.querySelectorAll('script,style,iframe,object,embed,link,meta,form').forEach(n => n.remove());
+    d.querySelectorAll('*').forEach(n => { [...n.attributes].forEach(a => { if (/^on/i.test(a.name) || /^\s*javascript:/i.test(a.value) || (a.name === 'src' && !/^(data:image\/|\/)/i.test(a.value))) n.removeAttribute(a.name); }); });
+    return d.body.innerHTML;
+  };
+  const stmtHTML = (p, i) => {
+    const samples = (p.samples || []).map((x, k) => `<div class="csample"><div><b>Ví dụ ${k + 1} — nhập</b><pre>${esc(x.in)}</pre></div><div><b>Kết quả</b><pre>${esc(x.out)}</pre></div></div>`).join('');
+    const meta = `<div class="muted">Thời gian ${p.timeLimit} giây · Bộ nhớ ${p.memLimit} MB${p.fileIn ? ` · Tệp vào ${esc(p.fileIn)}, tệp ra ${esc(p.fileOut)} (viết qua tệp hay bàn phím đều được)` : ''}</div>`;
+    if (p.pages) return `<div class="zoomable pages">${meta}${Array.from({ length: p.pages }, (_, n) => `<div class="pg" data-n="${n}"><span class="muted">Đang tải trang ${n + 1}…</span></div>`).join('')}${samples}</div>`;
+    if (p.html) return `<div class="zoomable wordv">${meta}<div class="cbody html">${sanitize(p.html)}</div>${samples}</div>`;
+    return `<div class="zoomable">${meta}<div class="cbody">${rich(p.statement, {})}</div>${samples}</div>`;
+  };
+  const loadPages = async i => {
+    const p = probs[i]; if (!p.pages) return;
+    for (let n = 0; n < p.pages; n++) {
+      if (cur !== i) return; const box = $(`#stmt .pg[data-n="${n}"]`); if (!box) return;
+      try { p._pg ||= {}; const src = p._pg[n] ||= (await api('docPage', { ...ids(), pi: i, n })).data; if (cur === i) box.innerHTML = `<img src="${src}" alt="Trang ${n + 1} của đề" draggable="false">`; }
+      catch (e) { box.innerHTML = `<span class="err">Không tải được trang ${n + 1}: ${esc(e.message)}</span>`; }
+    }
+  };
+  const makeCM = (a, p) => {
+    if (cm) { cm.toTextArea(); cm = null; }
+    if (!window.CodeMirror) { $('#src').value = a.code; return; }
+    cm = CodeMirror.fromTextArea($('#src'), { mode: modeOf(a.lang), theme: 'darcula', lineNumbers: true, indentUnit: 4, tabSize: 4, indentWithTabs: false, smartIndent: true, matchBrackets: true, autoCloseBrackets: true, styleActiveLine: true, lineWrapping: false,
+      extraKeys: { Tab: c => { if (c.somethingSelected()) c.indentSelection('add'); else c.replaceSelection('    ', 'end'); }, 'Shift-Tab': c => c.indentSelection('subtract'), 'Ctrl-Space': c => c.showHint({ hint: hintFn(entry(cur).lang) }), 'Ctrl-/': c => { const f = c.getCursor('from'), t = c.getCursor('to'), cm_ = entry(cur).lang === 'cpp' ? '//' : '#'; for (let l = f.line; l <= t.line; l++) { const x = c.getLine(l); c.replaceRange(x.trimStart().startsWith(cm_) ? x.replace(cm_ + ' ', '').replace(cm_, '') : cm_ + ' ' + x, { line: l, ch: 0 }, { line: l, ch: x.length }); } } } });
+    cm.setValue(a.code);
+    cm.on('change', (c, ch) => {
+      const code = c.getValue(); entry(cur).code = code; saveLocal();
+      if (ch.origin === '+input' && ch.text.length === 1 && /^[\w#]$/.test(ch.text[0])) {
+        const ln = c.getLine(c.getCursor().line).slice(0, c.getCursor().ch), m = /[\w#]+$/.exec(ln);
+        if (m && m[0].length >= 2 && !c.state.completionActive) c.showHint({ hint: hintFn(entry(cur).lang), completeSingle: false });
+      }
+    });
+    applyFs();
+  };
   const show = i => {
     cur = i; const p = probs[i], a = entry(i);
     app.querySelectorAll('[data-p]').forEach(b => b.classList.toggle('on', +b.dataset.p === i));
-    $('#stmt').innerHTML = `<h3>Bài ${i + 1}. ${esc(p.title)}</h3><div class="muted">Thời gian ${p.timeLimit} giây · Bộ nhớ ${p.memLimit} MB</div><div class="cbody">${rich(p.statement, {})}</div>` +
-      (p.samples || []).map((x, k) => `<div class="csample"><div><b>Ví dụ ${k + 1} — nhập</b><pre>${esc(x.in)}</pre></div><div><b>Kết quả</b><pre>${esc(x.out)}</pre></div></div>`).join('');
+    $('#stmt').innerHTML = stmtHTML(p, i); applyZm(); mathify($('#stmt')); loadPages(i);
     $('#lang').innerHTML = p.langs.map(l => `<option value="${l}" ${l === a.lang ? 'selected' : ''}>${LANG[l]}</option>`).join('');
-    $('#src').value = a.code; $('#stdin').value = stdins[i]; $('#out').textContent = 'Kết quả chạy thử sẽ hiện ở đây.'; $('#out').className = 'cout';
-    mathify($('#stmt'));
+    $('#stdin').value = stdins[i]; $('#out').textContent = 'Kết quả chạy thử sẽ hiện ở đây.'; $('#out').className = 'cout';
+    if (cm) { cm.setOption('mode', modeOf(a.lang)); cm.setValue(a.code); cm.clearHistory(); } else $('#src').value = a.code;
   };
   app.querySelectorAll('[data-p]').forEach(b => b.onclick = () => show(+b.dataset.p));
   $('#lang').onchange = e => {
     const a = entry(cur), old = a.lang, l = e.target.value;
     // Đổi ngôn ngữ: nếu chưa viết gì thì đặt khung chương trình mẫu của ngôn ngữ mới
     if (!a.code.trim() || a.code === TEMPLATE[old]) a.code = TEMPLATE[l] || '';
-    a.lang = l; $('#src').value = a.code; saveLocal();
+    a.lang = l; if (cm) { cm.setOption('mode', modeOf(l)); cm.setValue(a.code); } else $('#src').value = a.code; saveLocal();
   };
   $('#src').oninput = e => { entry(cur).code = e.target.value; saveLocal(); };
-  $('#stdin').oninput = e => { stdins[cur] = e.target.value; };
   $('#src').onkeydown = e => {
     if (e.key !== 'Tab') return;
     e.preventDefault(); const t = e.target, s = t.selectionStart;
     t.value = t.value.slice(0, s) + '    ' + t.value.slice(t.selectionEnd); t.selectionStart = t.selectionEnd = s + 4;
     t.dispatchEvent(new Event('input'));
   };
+  $('#stdin').oninput = e => { stdins[cur] = e.target.value; };
   $('#run').onclick = async () => {
     if (busy) return; busy = true; const b = $('#run'); b.disabled = true; const out = $('#out');
     out.className = 'cout'; out.textContent = '⏳ Đang chạy…';
@@ -60,6 +152,8 @@ function codeUI() {
     if (ok) { $('#submit').disabled = $('#run').disabled = true; $('#status').textContent = '⏳ Đang chấm bài, em chờ một lát…'; submit(); }
   };
   show(0);
+  // Nạp trình soạn nâng cao; nếu không tải được thì vẫn dùng ô soạn thường
+  loadCM().then(ok => { if (ok && $('#src')) { makeCM(entry(cur), probs[cur]); } });
 }
 
 function codeResult(r) {
