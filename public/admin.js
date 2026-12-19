@@ -675,28 +675,34 @@ async function printPapers(id, attemptIds, cls, label) {
   wait.style.cssText = 'position:fixed;inset:0;background:#000a;color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px;z-index:99;text-align:center';
   document.body.append(wait);
   const host = document.createElement('div');
-  host.style.cssText = 'position:fixed;left:-10000px;top:0;width:760px;background:#fff;padding:0';
+  host.className = 'pdfhost';
+  host.style.cssText = 'position:fixed;left:-10000px;top:0;width:760px;background:#fff';
   document.body.append(host);
   try {
     if (!window.html2canvas || !window.jspdf) throw new Error('Chưa tải được thư viện tạo PDF. Kiểm tra mạng rồi thử lại.');
     const pdf = new jspdf.jsPDF({ unit: 'mm', format: 'a4' });
     const W = 210, H = 297, M = 10;
     let first = true, done = 0;
-    for (let i = 0; i < attemptIds.length; i += 10) {
-      const d = await call('papers', { id, attemptIds: attemptIds.slice(i, i + 10) });
-      for (const p of d.papers) {
-        wait.textContent = `Đang tạo PDF… ${++done}/${attemptIds.length}`;
-        host.innerHTML = paperHtml(d, p); mathify(host);
+    for (let i = 0; i < attemptIds.length; i += 20) {
+      const d = await call('papers', { id, attemptIds: attemptIds.slice(i, i + 20) });
+      // Chụp 5 bài một lần (nhanh hơn nhiều so với từng bài), rồi cắt riêng từng bài
+      for (let k = 0; k < d.papers.length; k += 5) {
+        const group = d.papers.slice(k, k + 5);
+        host.innerHTML = group.map(p => paperHtml(d, p)).join(''); mathify(host);
         await Promise.all([...host.querySelectorAll('img')].map(im => im.decode().catch(() => {})));
-        await new Promise(r => setTimeout(r, 30));
-        const el = host.firstElementChild, cv = await html2canvas(el, { scale: 1.6, backgroundColor: '#fff', useCORS: true });
-        const pw = W - 2 * M, ph = H - 2 * M, pxPerPage = Math.floor(cv.width * ph / pw);
-        for (let y = 0; y < cv.height; y += pxPerPage) {
-          const part = document.createElement('canvas'), h = Math.min(pxPerPage, cv.height - y);
-          part.width = cv.width; part.height = h;
-          part.getContext('2d').drawImage(cv, 0, y, cv.width, h, 0, 0, cv.width, h);
-          if (!first) pdf.addPage(); first = false;
-          pdf.addImage(part.toDataURL('image/jpeg', 0.8), 'JPEG', M, M, pw, h * pw / cv.width);
+        const S = 1.3, big = await html2canvas(host, { scale: S, backgroundColor: '#fff', logging: false });
+        const base = host.getBoundingClientRect().top;
+        for (const el of host.children) {
+          wait.textContent = `Đang tạo PDF… ${++done}/${attemptIds.length}`;
+          const top = Math.round((el.getBoundingClientRect().top - base) * S), hh = Math.min(Math.round(el.offsetHeight * S), big.height - top);
+          const pw = W - 2 * M, ph = H - 2 * M, pxPerPage = Math.floor(big.width * ph / pw);
+          for (let y = 0; y < hh; y += pxPerPage) {
+            const part = document.createElement('canvas'), h = Math.min(pxPerPage, hh - y);
+            part.width = big.width; part.height = h;
+            part.getContext('2d').drawImage(big, 0, top + y, big.width, h, 0, 0, big.width, h);
+            if (!first) pdf.addPage(); first = false;
+            pdf.addImage(part.toDataURL('image/jpeg', 0.7), 'JPEG', M, M, pw, h * pw / big.width);
+          }
         }
       }
     }
@@ -706,7 +712,7 @@ async function printPapers(id, attemptIds, cls, label) {
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
     wait.remove(); alert('Đã lưu: ' + (handle?.name || fname));
   } catch (e) { alert(e.message); }
-  finally { wait.remove(); host.remove(); }
+  finally { appBox.style.display = appShown; wait.remove(); host.remove(); }
 }
 
 async function paper(id, attemptId) {
