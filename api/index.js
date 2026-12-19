@@ -48,6 +48,13 @@ async function getAttempt(b) {
 const expired = a => a.deadline && Date.now() > a.deadline + 30000;
 
 const classesNow = () => cached('classes', () => allH('classes'));
+// Môn học được gán cho từng lớp (giáo viên đặt). Chưa có lớp nào thì chưa hạn chế môn.
+const subjectsNow = () => cached('csubj', () => allH('csubj'));
+async function subjectsOf(className) {
+  const all = await subjectsNow();
+  return new Set((all[className] || []).map(norm));
+}
+const subjectOk = (subs, subject) => !norm(subject) || subs.has(norm(subject));
 
 async function canSeeAnswers(exam) {
   if (exam.mode === 'practice' || exam.showAnswers === 'now') return true;
@@ -96,13 +103,16 @@ async function identify(exam, { name, cls, code }) {
   const classes = await classesNow();
   const className = Object.keys(classes).find(c => norm(c) === norm(cls));
   if (!className) {
-    need(exam.mode === 'practice', 'Lớp ' + cls + ' chưa có danh sách. Em báo giáo viên.');
+    need(!Object.keys(classes).length, 'Lớp ' + cls + ' chưa có danh sách. Em báo giáo viên.');
     return { name, cls, code: '', sKey: norm(cls) + '|' + norm(name) };
   }
   let found = classes[className].filter(s => norm(s.name) === norm(name));
   if (code) found = found.filter(s => norm(s.code) === norm(code));
   need(found.length, 'Không tìm thấy em trong danh sách lớp ' + className + '. Hãy nhập đúng họ tên có dấu.');
   need(found.length === 1, 'NEED_CODE');
+  const subs = await subjectsOf(className);
+  need(subs.size, 'Lớp ' + className + ' chưa được giáo viên gán môn học. Em báo giáo viên.');
+  need(subjectOk(subs, exam.subject), 'Lớp ' + className + ' không học môn ' + exam.subject + '.');
   return { name: found[0].name, cls: className, code: found[0].code, sKey: norm(className) + '|' + found[0].code };
 }
 
@@ -188,7 +198,16 @@ const student = {
     return waitInfo(exam);
   },
 
-  home() { return cached('home', () => student.freshHome()); },
+  // Trang chủ chỉ hiện các môn lớp của em được học
+  async home({ cls } = {}) {
+    const [all, classes, csubj] = await Promise.all([cached('home', () => student.freshHome()), classesNow(), subjectsNow()]);
+    const className = Object.keys(classes).find(c => norm(c) === norm(cls));
+    if (!Object.keys(classes).length) return all;
+    if (!className) return { lessons: [], exams: [], noSubject: true };
+    const subs = new Set((csubj[className] || []).map(norm));
+    if (!subs.size) return { lessons: [], exams: [], noSubject: true };
+    return { lessons: all.lessons.filter(l => subjectOk(subs, l.subject)), exams: all.exams.filter(e => subjectOk(subs, e.subject)) };
+  },
 
   async freshHome() {
     const [exams, classes, allLessons] = await Promise.all([allH('exams'), allH('classes'), allH('lessons')]);
@@ -196,7 +215,7 @@ const student = {
     const cand = Object.values(exams).filter(e => !examOpen(e) && e.mode === 'exam' && e.showAnswers !== 'never');
     const has = await Promise.all(cand.map(e => redis('HLEN', 'res:' + e.id)));
     const closed = cand.filter((e, i) => has[i]);
-    return { lessons, classes: Object.keys(classes).sort((a, b) => a.localeCompare(b, 'vi', { numeric: true })),
+    return { lessons,
       exams: [...Object.values(exams).filter(examOpen), ...closed].sort((a, b) => b.createdAt - a.createdAt).map(e => ({
         id: e.id, title: e.title, subject: e.subject, mode: e.mode, duration: e.duration,
         classes: e.classes, ...groupOf(e), monitor: e.monitor, allowPhone: e.allowPhone !== false, maxViolations: maxVio(e), count: total(e), closed: !examOpen(e), waiting: examOpen(e) && waiting(e), opensAt: e.opensAt || 0 })) };
@@ -204,7 +223,7 @@ const student = {
 
   async lesson({ id, name, cls, code }) {
     const l = await lessonData(id);
-    const who = await identify({ classes: [], mode: 'practice' }, { name, cls, code });
+    const who = await identify({ classes: [], mode: 'practice', subject: l.subject }, { name, cls, code });
     await track(who, 'tailieu');
     const { quiz, shuffle, points, ...shown } = l; // không gửi câu hỏi, đáp án khi đang đọc
     return { lesson: { ...shown, count: quiz?.length || 0 }, waitLeft: await readLeft(l, who.sKey, true),
@@ -415,7 +434,9 @@ const admin = {
   async deleteLesson({ id }) { await redis('HDEL', 'lessons', String(id)); await redis('DEL', 'lesson:' + id, 'read:' + id, 'try:' + id); return {}; },
   async overview() {
     const exams = Object.values(await allH('exams')).sort((a, b) => b.createdAt - a.createdAt);
-    return { classes: await allH('classes'), exams: exams.map(({ questions, images, ...e }) => ({ ...e, count: questions.length, waiting: e.open && waiting(e) })) };
+    const [classes, subj, lessons] = await Promise.all([allH('classes'), allH('csubj'), allH('lessons')]);
+    const catalog = [...new Set([...exams.map(e => e.subject), ...Object.values(lessons).map(l => l.subject), ...Object.values(subj).flat()].map(x => String(x || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi'));
+    return { classes, csubj: subj, catalog, exams: exams.map(({ questions, images, ...e }) => ({ ...e, count: questions.length, waiting: e.open && waiting(e) })) };
   },
   async getExam({ id }) { return { exam: await getH('exams', id) }; },
   async saveClass({ cls, students }) {
@@ -427,7 +448,13 @@ const admin = {
     await setH('classes', cls, list);
     return { count: list.length };
   },
-  async deleteClass({ cls }) { await redis('HDEL', 'classes', cls); return {}; },
+  async saveClassSubjects({ cls, subjects }) {
+    need(await getH('classes', String(cls)), 'Không có lớp này.');
+    const list = [...new Set((Array.isArray(subjects) ? subjects : []).map(x => String(x).trim().slice(0, 50)).filter(Boolean))];
+    if (list.length) await setH('csubj', String(cls), list); else await redis('HDEL', 'csubj', String(cls));
+    return { subjects: list };
+  },
+  async deleteClass({ cls }) { await redis('HDEL', 'classes', cls); await redis('HDEL', 'csubj', cls); return {}; },
   async saveExam({ exam: e }) {
     need(e && String(e.title || '').trim(), 'Đề chưa có tên.');
     need(Array.isArray(e.questions) && e.questions.length, 'Đề chưa có câu hỏi.');

@@ -6,7 +6,7 @@ store.set('device', device);
 // Đăng nhập một lần: cookie phiên, tự mất khi thoát trình duyệt
 const me = { name: '', cls: '', code: '' };
 try { Object.assign(me, JSON.parse(decodeURIComponent(/(?:^|; )hs=([^;]*)/.exec(document.cookie)[1]))); } catch {}
-const saveMe = () => document.cookie = 'hs=' + encodeURIComponent(JSON.stringify(me)) + '; path=/; SameSite=Lax';
+const saveMe = remember => document.cookie = 'hs=' + encodeURIComponent(JSON.stringify(me)) + '; path=/; SameSite=Lax' + (remember ? '; Max-Age=31536000' : '');
 function logout() {
   document.cookie = 'hs=; path=/; Max-Age=0'; store.set('current', null); location.reload();
 }
@@ -14,7 +14,7 @@ let queueTimer;
 
 async function home() {
   clearTimeout(queueTimer); stopReading(); cleanup();
-  const h = await api('home');
+  const h = me.name ? await api('home', { cls: me.cls }) : { lessons: [], exams: [] };
   const list = m => h.exams.filter(e => e.mode === m).map(e => `
     <div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} câu · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}${e.maxViolations ? ` · Rời màn hình ${e.maxViolations} lần sẽ bị thu bài` : ''}</div>
     <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}" data-phone="${e.allowPhone ? 1 : ''}" data-closed="${e.closed ? 1 : ''}">${e.closed ? 'Xem điểm và đáp án' : e.waiting ? 'Vào phòng chờ' : m === 'exam' ? 'Vào thi / Xem kết quả' : 'Luyện tập'}</button>${e.waiting ? `<div class="muted">⏳ ${e.opensAt ? 'Bắt đầu lúc ' + new Date(e.opensAt).toLocaleString('vi') : 'Chờ giáo viên cho bắt đầu'}</div>` : ''}</div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>';
@@ -58,9 +58,6 @@ async function home() {
   const nav = `<nav class="mainnav">${navItem('📝', 'Thi, kiểm tra', tests.length, mega(m => tests.filter(m).map(testRow).join('')))}
     ${navItem('📚', 'Ôn tập', normal.length + practice.length, mega(lessonItems))}
     ${navItem('🤖', 'Học AI', aiLessons.length, `<div class="mega"><div class="mcol p2"><h4>Bài giảng Trí tuệ nhân tạo</h4>${aiLessons.map(mini).join('') || '<p class="none">Sắp có bài giảng.</p>'}</div></div>`)}</nav>`;
-  const open = tests.filter(e => !e.closed);
-  const quick = `<div class="quick"><section><h3>📝 Đề thi đang mở</h3>${open.map(testRow).join('') || '<p class="none">Hiện chưa có đề thi nào đang mở.</p>'}</section>
-    <section><h3>📚 Tài liệu ôn tập mới</h3>${h.lessons.slice(0, 5).map(mini).join('') || '<p class="none">Chưa có tài liệu.</p>'}</section></div>`;
   document.body.classList.add('home');
   app.innerHTML = `<div class="topbar"><div class="marquee"><span>Chúc các em học tập đạt kết quả tốt nhất</span></div>
       ${me.name ? `<div class="userchip">👋 <b>${esc(me.name)}</b><span>Lớp <b>${esc(me.cls)}</b></span><button class="alt" id="out">Đăng xuất</button></div>` : ''}</div>
@@ -68,9 +65,9 @@ async function home() {
     ${me.name ? `<p class="err" id="err"></p>`
       : `<form class="card who" id="signin"><h3>Đăng nhập một lần để thi và ôn tập</h3><div class="grid">
       <label>Họ và tên<input id="name" autocomplete="off" placeholder="Nguyễn Văn An"></label>
-      <label>Lớp<input id="cls" list="cl" placeholder="12A1"><datalist id="cl">${h.classes.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label></div>
-      <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><button>Đăng nhập</button><p class="err" id="err"></p></form>`}
-    ${nav}${quick}
+      <label>Lớp<input id="cls" placeholder="12A1"></label></div>
+      <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><label class="rem"><input type="checkbox" id="rem" checked> Ghi nhớ tên và lớp, lần sau vào luôn (bỏ chọn nếu dùng máy chung)</label><button>Đăng nhập</button><p class="err" id="err"></p></form>`}
+    ${me.name ? (h.noSubject ? '<p class="card err">Lớp của em chưa được giáo viên gán môn học nên chưa vào học được. Em báo giáo viên.</p>' : nav) : ''}
     <footer class="foot"><div class="fbrand"><img src="/logo.svg" alt=""><div><b>Thi và ôn tập trực tuyến</b><small>Dao có mài mới sắc, người có học mới nên</small></div></div>
       <div class="fcopy">© ${new Date().getFullYear()} · Trang web phục vụ học tập tại lớp</div></footer>`;
   if (me.name) $('#out').onclick = logout;
@@ -79,7 +76,8 @@ async function home() {
     const err = $('#err'); err.textContent = '';
     try {
       Object.assign(me, await api('signin', { name: $('#name').value, cls: $('#cls').value, code: $('#code').value }));
-      saveMe(); await home();
+      const rem = $('#rem').checked; store.set('last', rem ? { name: me.name, cls: me.cls, code: me.code } : null);
+      saveMe(rem); await home();
     } catch (x) {
       if (x.message === 'NEED_CODE') { $('#codeBox').classList.remove('hide'); err.textContent = 'Em nhập thêm mã học sinh rồi bấm lại.'; }
       else err.textContent = x.message;
@@ -89,6 +87,8 @@ async function home() {
   if (!me.name) {
     $('#name').enterKeyHint = 'next'; $('#cls').enterKeyHint = 'go'; $('#code').enterKeyHint = 'go';
     $('#name').onkeydown = e => { if (e.key === 'Enter' && !$('#cls').value.trim()) { e.preventDefault(); $('#cls').focus(); } };
+    const last = store.get('last');
+    if (last) { $('#name').value = last.name || ''; $('#cls').value = last.cls || ''; $('#code').value = last.code || ''; }
     if (matchMedia('(hover:hover)').matches) $('#name').focus();
   }
   // Rê chuột để mở menu; trên điện thoại chạm để mở/đóng

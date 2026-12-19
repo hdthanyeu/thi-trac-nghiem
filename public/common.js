@@ -30,7 +30,7 @@ const mathify = el => {
     { left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false }));
 };
 async function api(action, data = {}) {
-  if (action === 'home' && window.__h0) { const p = window.__h0; window.__h0 = null; const j = await p; if (j && !j.error) return j; }
+  if (action === 'home' && data.cls && window.__h0) { const p = window.__h0; window.__h0 = null; const j = await p; if (j && !j.error) return j; }
   const r = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...data }) });
   const j = await r.json().catch(() => ({ error: 'Máy chủ không phản hồi (' + r.status + ').' }));
   if (!r.ok) throw Object.assign(new Error(j.error), { status: r.status });

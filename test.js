@@ -27,6 +27,7 @@ assert.equal((await call('overview')).code, 401);
 const { token } = await call('login', { password: 'matkhauthu1' });
 await call('saveClass', { token, cls: '12A1', students: [{ code: 'HS1', name: 'Nguyễn Văn An' }, { code: 'HS2', name: 'Trần Thị Bình' }] });
 const { id } = await call('saveExam', { token, exam: { title: 'T', questions: p.questions, open: true, shuffleQ: true, shuffleA: true, showAnswers: 'all', classes: ['12A1'], duration: 10, points: { mc: .25, tf: 1, sa: .25 } } });
+await call('saveClassSubjects', { token, cls: '12A1', subjects: ['Tin'] });
 const solve = s => s.questions.map(q => q.type === 'mc' ? q.opts.indexOf('hai') : q.type === 'tf' ? q.items.map(t => t === 'x' || t === 'z') : '2.5');
 const a = await call('start', { examId: id, name: 'nguyễn văn an', cls: '12a1', device: 'device-0001' });
 assert.ok(!JSON.stringify(a.questions).includes('"ans"'));
@@ -45,7 +46,7 @@ assert.equal((await call('start', { examId: id, name: 'Nguyễn Văn An', cls: '
 console.log('TẤT CẢ KIỂM TRA ĐẠT');
 
 const l = await call('saveLesson', { token, lesson: { title: 'Bài 1', text: 'Nội dung', videos: ['https://youtu.be/abcdefghijk', 'javascript:alert(1)'], published: true } });
-assert.equal((await call('home')).lessons.length, 1);
+assert.equal((await call('home', { cls: '12A1' })).lessons.length, 1);
 assert.deepEqual((await call('lesson', { id: l.id, name: 'Nguyễn Văn An', cls: '12A1' })).lesson.videos, ['https://youtu.be/abcdefghijk']);
 await call('saveLesson', { token, lesson: { id: l.id, title: 'Bài 1', published: false } });
 assert.equal((await call('lesson', { id: l.id })).code, 404);
@@ -80,7 +81,7 @@ assert.equal(bank.errors.length, 2);
 assert.equal(parseExam('Câu 1. S\na) x\nb) y\nĐáp án: SS').errors.length, 0);
 const save = extra => call('saveExam', { token, exam: { title: 'NH', open: true, shuffleQ: true, questions: bank.questions, ...extra } });
 const nh = await save({ pick: { mc: '12', tf: '99', sa: '0' } });
-assert.equal((await call('home')).exams.find(e => e.id === nh.id).count, 16);
+assert.equal((await call('home', { cls: '12A1' })).exams.find(e => e.id === nh.id).count, 16);
 const hs = await call('start', { examId: nh.id, name: 'Nguyễn Văn An', cls: '12A1', device: 'device-bank1' });
 assert.deepEqual(['mc', 'tf', 'sa'].map(t => hs.questions.filter(q => q.type === t).length), [12, 4, 0]);
 const hk = { examId: nh.id, attemptId: hs.attemptId, key: hs.key };
@@ -115,7 +116,7 @@ const x2 = await call('start', { ...binh, device: 'device-kq-2' });
 await call('submit', { examId: kq.id, attemptId: x2.attemptId, key: x2.key, answers: [] });
 assert.ok((await call('lookup', an)).result.review, 'đề không chọn lớp: cả lớp nộp xong thì thấy đáp án');
 await call('toggle', { token: t3, id: kq.id });
-assert.equal((await call('home')).exams.find(e => e.id === kq.id).closed, true);
+assert.equal((await call('home', { cls: '12A1' })).exams.find(e => e.id === kq.id).closed, true);
 assert.ok((await call('lookup', an)).result);
 await call('allowRetake', { token: t3, id: kq.id, attemptId: x1.attemptId });
 assert.equal((await call('lookup', an)).code, 400);
@@ -254,7 +255,7 @@ console.log('KIỂM TRA NÚT THI LUÔN VÀ THI CÙNG ĐẠT');
 // Học AI: bài giảng PowerPoint (slide) + trắc nghiệm
 const { token: t11 } = await call('login', { password: 'matkhauthu1' });
 const ai = await call('saveLesson', { token: t11, lesson: { title: 'AI 1', topic: 'ai', html: '', slides: [{ title: 'AI là gì', body: 'Trí tuệ nhân tạo' }, { title: 'B', body: 'x' }], quiz: q5.questions, readMinutes: 1, published: true } });
-const aih = await call('home');
+const aih = await call('home', { cls: '12A1' });
 assert.equal(aih.lessons.find(l => l.id === ai.id).topic, 'ai'); assert.equal(aih.lessons.find(l => l.id === ai.id).slideCount, 2);
 const aid = await call('lesson', { id: ai.id, name: 'Nguyễn Văn An', cls: '12A1' });
 assert.equal(aid.lesson.slides.length, 2); assert.equal(aid.lesson.quiz, undefined); assert.ok(aid.waitLeft > 0);
@@ -265,7 +266,7 @@ console.log('KIỂM TRA HỌC AI ĐẠT');
 const { token: t12 } = await call('login', { password: 'matkhauthu1' });
 const em = await call('saveLesson', { token: t12, lesson: { title: 'AI 2', topic: 'ai', embed: 'https://view.officeapps.live.com/op/embed.aspx?src=x', embedRaw: 'bai1.pptx', quiz: q5.questions, readMinutes: 1, published: true } });
 const emd = await call('lesson', { id: em.id, name: 'Nguyễn Văn An', cls: '12A1' });
-assert.ok(emd.lesson.embed.startsWith('https://view.officeapps')); assert.equal((await call('home')).lessons.find(l => l.id === em.id).deck, true);
+assert.ok(emd.lesson.embed.startsWith('https://view.officeapps')); assert.equal((await call('home', { cls: '12A1' })).lessons.find(l => l.id === em.id).deck, true);
 const bad = await call('saveLesson', { token: t12, lesson: { title: 'AI 3', topic: 'ai', embed: 'javascript:alert(1)', published: true } });
 assert.equal((await call('lesson', { id: bad.id, name: 'Nguyễn Văn An', cls: '12A1' })).lesson.embed, '');
 console.log('KIỂM TRA BÀI GIẢNG NHÚNG ĐẠT');
@@ -295,3 +296,26 @@ assert.equal(ra.score, 10, 'phiếu cũ vẫn nộp được và chấm theo đ�
 const stt2 = await call('lessonStats', { token: t13 });
 assert.ok(Object.values(stt2.data[e1.id].tries).some(a => a.some(x => x.score === 5)), 'lần làm cũ còn 5 điểm sau khi đổi đáp án');
 console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
+
+// ---- Môn học gán cho lớp ----
+{
+  const T = (await call('login', { password: 'matkhauthu1' })).token;
+  await call('saveClass', { token: T, cls: '11B', students: [{ code: 'B1', name: 'Lê Văn Cường' }] });
+  const lm = await call('saveLesson', { token: T, lesson: { title: 'Bài Toán', subject: 'Toán', text: 'x', published: true } });
+  const ln = await call('saveLesson', { token: T, lesson: { title: 'Bài Tin', subject: 'Tin', text: 'x', published: true } });
+  const toan = await call('saveExam', { token: T, exam: { title: 'Đề Toán', subject: 'Toán', questions: p.questions, open: true, classes: [], duration: 10, showAnswers: 'all' } });
+  const who = { name: 'Nguyễn Văn An', cls: '12A1' };
+  const h = await call('home', { cls: '12A1' });
+  assert.ok(h.lessons.some(x => x.id === ln.id) && !h.lessons.some(x => x.id === lm.id), 'lớp chỉ thấy môn được gán');
+  assert.ok(!h.exams.some(x => x.id === toan.id));
+  assert.equal((await call('lesson', { id: lm.id, ...who })).code, 400, 'không vào được bài môn khác');
+  assert.equal((await call('lesson', { id: ln.id, ...who })).code, 200);
+  assert.equal((await call('start', { examId: toan.id, ...who, device: 'device-m001' })).code, 400, 'không thi được môn khác');
+  assert.equal((await call('signin', { name: 'Lê Văn Cường', cls: '11B' })).code, 400, 'lớp chưa gán môn không đăng nhập được');
+  assert.equal((await call('home', { cls: '11B' })).noSubject, true);
+  const ov = await call('overview', { token: T });
+  assert.ok(ov.catalog.includes('Toán') && ov.csubj['12A1'].includes('Tin'));
+  await call('saveClassSubjects', { token: T, cls: '12A1', subjects: ['Tin', 'Toán'] });
+  assert.equal((await call('lesson', { id: lm.id, ...who })).code, 200, 'gán thêm môn thì vào được');
+  console.log('KIỂM TRA GÁN MÔN HỌC CHO LỚP ĐẠT');
+}

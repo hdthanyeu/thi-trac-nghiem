@@ -275,7 +275,7 @@ function edit(e) {
   const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
   const chk = (id, on, label) => `<label><input type="checkbox" id="${id}" ${on ? 'checked' : ''}>${label}</label>`;
   app.innerHTML = `<div class="card"><h2>${e ? 'Sửa đề' : 'Tạo đề mới'}</h2><div class="grid">
-    <label>Tên đề<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" value="${esc(x.subject || '')}"></label>${groupSelects(x)}
+    <label>Tên đề<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" list="sj" value="${esc(x.subject || '')}"><datalist id="sj">${(data.catalog || []).map(m => `<option value="${esc(m)}">`).join('')}</datalist></label>${groupSelects(x)}
     <label>Loại<select id="mode">${opt('exam', x.mode, 'Kiểm tra')}${opt('practice', x.mode, 'Ôn tập (làm nhiều lần, xem đáp án)')}</select></label>
     <label>Thời gian (phút, 0 = không giới hạn)<input type="number" min="0" id="duration" value="${x.duration}"></label>
     <label>Xem đáp án<select id="showAnswers">${opt('now', x.showAnswers, 'Cho xem ngay khi nộp')}${opt('never', x.showAnswers, 'Không cho xem')}${opt('all', x.showAnswers, 'Cho xem khi tất cả thi xong')}</select></label>
@@ -351,20 +351,29 @@ function readRoster(wb) {
   return out;
 }
 
+const subjPicker = (id, sel = []) => `<div class="subj" id="${id}">${(data.catalog || []).map(m => `<label class="chk"><input type="checkbox" value="${esc(m)}" ${sel.includes(m) ? 'checked' : ''}> ${esc(m)}</label>`).join('') || '<span class="muted">Chưa có môn nào, hãy thêm môn mới ở ô bên dưới.</span>'}<input class="newsub" placeholder="Thêm môn mới (nhiều môn cách nhau dấu phẩy)"></div>`;
+const pickedSubj = el => [...el.querySelectorAll('input[type=checkbox]:checked')].map(i => i.value).concat(el.querySelector('.newsub').value.split(',')).map(x => x.trim()).filter(Boolean);
 async function classes() {
   await load();
   app.innerHTML = `<div class="card"><h3>Nhập danh sách từ Excel</h3><p class="muted">Cột: Mã HS, Họ và tên, Lớp. Nếu không có cột Lớp thì tên sheet là tên lớp. Lớp trùng tên sẽ được thay danh sách mới.</p>
+    <p><b>Môn học gán cho các lớp vừa nhập</b> <span class="muted">(học sinh chỉ học được các môn này; không chọn thì giữ nguyên môn đã gán)</span></p>${subjPicker('impSubj')}
     <input type="file" id="xl" accept=".xlsx,.xls,.csv"><button class="alt" id="tpl">Tải file mẫu</button></div>` +
-    Object.entries(data.classes).map(([c, l]) => `<details class="card"><summary><b>${esc(c)}</b> — ${l.length} học sinh</summary><table><tr><th>Mã</th><th>Họ và tên</th></tr>${l.map(s => `<tr><td>${esc(s.code)}</td><td>${esc(s.name)}</td></tr>`).join('')}</table><button class="red" data-del="${esc(c)}">Xoá lớp</button></details>`).join('');
+    Object.entries(data.classes).map(([c, l]) => `<details class="card"><summary><b>${esc(c)}</b> — ${l.length} học sinh · ${(data.csubj[c] || []).length ? 'Môn: ' + esc(data.csubj[c].join(', ')) : '<span class="err">⚠ Chưa gán môn, học sinh chưa vào học được</span>'}</summary>
+      <div class="card"><b>Môn học của lớp ${esc(c)}</b>${subjPicker('sj_' + esc(c).replace(/\W/g, '_'), data.csubj[c] || [])}<button data-sub="${esc(c)}">Lưu môn học</button></div><table><tr><th>Mã</th><th>Họ và tên</th></tr>${l.map(s => `<tr><td>${esc(s.code)}</td><td>${esc(s.name)}</td></tr>`).join('')}</table><button class="red" data-del="${esc(c)}">Xoá lớp</button></details>`).join('');
   $('#tpl').onclick = () => sheet([{ 'Mã HS': 'HS001', 'Họ và tên': 'Nguyễn Văn An', 'Lớp': '12A1' }, { 'Mã HS': 'HS002', 'Họ và tên': 'Trần Thị Bình', 'Lớp': '12A1' }], 'mau-danh-sach.xlsx');
   $('#xl').onchange = guard(async e => {
     const found = readRoster(XLSX.read(await e.target.files[0].arrayBuffer()));
     const names = Object.keys(found);
     if (!names.length) return alert('Không tìm thấy cột "Họ và tên".');
     if (!confirm('Nhập: ' + names.map(c => `${c} (${found[c].length} HS)`).join(', ') + '?')) return;
-    for (const c of names) await call('saveClass', { cls: c, students: found[c] });
+    const subs = pickedSubj($('#impSubj'));
+    for (const c of names) { await call('saveClass', { cls: c, students: found[c] }); if (subs.length) await call('saveClassSubjects', { cls: c, subjects: subs }); }
     await classes();
   });
+  app.querySelectorAll('[data-sub]').forEach(b => b.onclick = guard(async () => {
+    const r = await call('saveClassSubjects', { cls: b.dataset.sub, subjects: pickedSubj(b.parentElement.querySelector('.subj')) });
+    alert(r.subjects.length ? 'Đã lưu. Lớp ' + b.dataset.sub + ' học: ' + r.subjects.join(', ') : 'Lớp ' + b.dataset.sub + ' chưa có môn nào nên học sinh chưa vào học được.'); await classes();
+  }));
   app.querySelectorAll('[data-del]').forEach(b => b.onclick = guard(async () => { if (confirm('Xoá lớp ' + b.dataset.del + '?')) { await call('deleteClass', { cls: b.dataset.del }); await classes(); } }));
 }
 
@@ -436,7 +445,7 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
   const images = { ...x.images };
   let html = x.html || '', quiz = x.quiz || [], points = x.points, errors = [], slides = x.slides || [];
   app.innerHTML = `<div class="card"><h2>${x.id ? 'Sửa tài liệu' : 'Thêm tài liệu ôn tập'}</h2><div class="grid">
-    <label>Tên bài<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" value="${esc(x.subject || '')}"></label>
+    <label>Tên bài<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" list="sj" value="${esc(x.subject || '')}"><datalist id="sj">${(data.catalog || []).map(m => `<option value="${esc(m)}">`).join('')}</datalist></label>
     <label>Mục hiển thị cho học sinh<select id="topic"><option value="">Ôn tập (theo chương trình, khối)</option><option value="ai" ${x.topic === 'ai' ? 'selected' : ''}>🤖 Học AI</option></select></label>${groupSelects(x)}</div>
     <div class="card"><h3>🎞 Bài giảng trình chiếu (PowerPoint .ppt / .pptx)</h3>
     <p class="muted">Bài giảng được chiếu <b>đúng như tệp gốc</b> (giữ hiệu ứng, chuyển slide, âm thanh) bằng PowerPoint trực tuyến. Có 3 cách, chỉ cần làm một:<br>
