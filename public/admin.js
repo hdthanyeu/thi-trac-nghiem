@@ -24,8 +24,11 @@ async function load() {
   $('#n4').onclick = guard(lessons);
   $('#n5').onclick = guard(visits);
   $('#n6').onclick = guard(async () => {
-    const t0 = performance.now(), r = await call('speed'), rtt = Math.round(performance.now() - t0);
-    alert('Máy chủ Vercel đặt tại vùng: ' + r.region + '\nMáy chủ → cơ sở dữ liệu: ' + r.redisMs + ' ms\nMáy này → máy chủ (cả hai chặng): ' + rtt + ' ms\n\nNếu "máy chủ → cơ sở dữ liệu" trên 100 ms thì hai nơi đang đặt xa nhau.');
+    const ms = async f => { const t = performance.now(); await f(); return Math.round(performance.now() - t); };
+    const file = await ms(() => fetch('/logo.svg?' + Date.now(), { cache: 'no-store' }));
+    let r; const first = await ms(async () => { r = await call('speed'); });
+    const second = await ms(() => call('speed'));
+    alert('Máy chủ Vercel đặt tại vùng: ' + r.region + '\nMáy chủ → cơ sở dữ liệu: ' + r.redisMs + ' ms\n\nMáy này → trang tĩnh: ' + file + ' ms\nMáy này → máy chủ, lần 1: ' + first + ' ms\nMáy này → máy chủ, lần 2: ' + second + ' ms\n\nLần 1 chậm hơn hẳn lần 2: máy chủ vừa "thức dậy". Cả ba đều chậm: do đường truyền mạng từ nơi thầy/cô ngồi.');
   });
   $('#n1').onclick = guard(home); $('#n2').onclick = guard(classes);
   $('#n3').onclick = () => { token = null; store.set('token', null); login(); };

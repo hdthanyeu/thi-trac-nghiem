@@ -17,9 +17,20 @@ function blocks(s) {
 }
 const rich = (s, images) => blocks(s).replace(/\[\[img:(\w+)\]\]/g, (m, k) =>
   /^data:image\/(png|jpeg|gif);base64,[\w+/=]+$/.test(images?.[k] || '') ? `<img src="${images[k]}" alt="hình">` : '');
-const mathify = el => window.renderMathInElement && renderMathInElement(el, { ignoredTags: ['script', 'style', 'textarea', 'pre', 'code'], delimiters: [
-  { left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false });
+let mathLoad;
+const loadMath = () => mathLoad ||= new Promise(ok => {
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = '/katex/katex.min.css'; document.head.append(css);
+  const js = (src, next) => { const e = document.createElement('script'); e.src = src; e.onload = next; e.onerror = () => ok(false); document.head.append(e); };
+  js('/katex/katex.min.js', () => js('/katex/auto-render.min.js', () => ok(true)));
+});
+// Chỉ tải KaTeX khi nội dung thật sự có công thức
+const mathify = el => {
+  if (!el || !/\$/.test(el.textContent)) return;
+  loadMath().then(ok => ok && window.renderMathInElement && renderMathInElement(el, { ignoredTags: ['script', 'style', 'textarea', 'pre', 'code'], delimiters: [
+    { left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false }));
+};
 async function api(action, data = {}) {
+  if (action === 'home' && window.__h0) { const p = window.__h0; window.__h0 = null; const j = await p; if (j && !j.error) return j; }
   const r = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...data }) });
   const j = await r.json().catch(() => ({ error: 'Máy chủ không phản hồi (' + r.status + ').' }));
   if (!r.ok) throw Object.assign(new Error(j.error), { status: r.status });
