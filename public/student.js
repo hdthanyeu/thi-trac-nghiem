@@ -119,7 +119,7 @@ function showLesson(d) {
   document.body.classList.remove('home');
   $('#title').textContent = lesson.topic === 'ai' ? 'Học AI' : 'Ôn tập';
   app.innerHTML = '<button class="alt" id="back">← Về trang chủ</button>' + lessonView(lesson) +
-    (lesson.count ? `<div class="card readbar"><h3>Luyện tập (${lesson.count} câu, làm không giới hạn số lần)</h3><p class="muted" id="wait"></p><button id="go">Làm bài luyện tập</button></div>` : '');
+    (lesson.count ? `<div class="card readbar"><h3>Luyện tập (${lesson.count} câu, làm không giới hạn số lần)</h3><p class="muted" id="wait"></p><button id="go">Làm bài luyện tập</button></div><div id="quizbox"></div>` : '');
   initDeck(app); mathify(app); scrollTo(0, 0);
   $('#back').onclick = leaveLesson;
   const paint = () => {
@@ -142,27 +142,30 @@ function showLesson(d) {
     paint();
     if (++tickCount % 30 === 0 || (before > 0 && left === 0)) sync();
   }, 1000);
-  if (lesson.count) $('#go').onclick = () => doPractice(d);
+  if (lesson.count) $('#go').onclick = () => { if (lesson.embed) $('.readbar').classList.add('hide'); doPractice(d, lesson.embed ? $('#quizbox') : app); };
 }
 
-async function doPractice(d) {
+// box: nơi hiện bài làm. Bài giảng trình chiếu làm ngay bên dưới slide, không chuyển trang
+async function doPractice(d, box = app) {
   stopReading();
+  const inline = box !== app;
   try {
     const p = await api('practice', { ticket: d.ticket }), ans = p.questions.map(() => null);
-    const again = `<button class="alt" id="theory">Xem lại lý thuyết</button><button class="alt" id="back">Về trang chủ</button>`;
-    const bind = () => { $('#back').onclick = leaveLesson; $('#theory').onclick = () => showLesson({ ...d, waitLeft: 0 }); };
-    app.innerHTML = `<h3>${esc(d.lesson.title)}</h3>` + p.questions.map((q, j) => `<section class="card"><p class="q"><b>Câu ${j + 1}.</b> ${rich(q.q, p.images)}</p>${questionBody(q, j, null, p.images)}</section>`).join('') +
+    const again = (inline ? '' : `<button class="alt" id="theory">Xem lại lý thuyết</button>`) + `<button class="alt" id="back">Về trang chủ</button>`;
+    const bind = () => { $('#back').onclick = leaveLesson; if (!inline) $('#theory').onclick = () => showLesson({ ...d, waitLeft: 0 }); };
+    const top = () => inline ? box.scrollIntoView({ behavior: 'smooth', block: 'start' }) : scrollTo(0, 0);
+    box.innerHTML = (inline ? '<h3>📝 Phần trắc nghiệm</h3>' : `<h3>${esc(d.lesson.title)}</h3>`) + p.questions.map((q, j) => `<section class="card"><p class="q"><b>Câu ${j + 1}.</b> ${rich(q.q, p.images)}</p>${questionBody(q, j, null, p.images)}</section>`).join('') +
       `<div class="card"><button id="done">Nộp bài</button>${again}<p class="err" id="err"></p></div>`;
-    mathify(app); scrollTo(0, 0); bind();
-    app.oninput = e => readAnswer(e.target, p.questions, ans);
+    mathify(box); top(); bind();
+    box.oninput = e => readAnswer(e.target, p.questions, ans);
     $('#done').onclick = async () => {
       const miss = p.questions.filter((q, j) => !isDone(q, ans[j])).length;
       if (miss && !confirm(`Còn ${miss} câu chưa làm xong. Vẫn nộp bài?`)) return;
       try {
         const r = await api('answer', { sheet: p.sheet, answers: ans });
-        app.innerHTML = `<div class="card"><h2>Kết quả luyện tập</h2><div class="score">${r.score}</div><button id="redo">Làm lại</button>${again}</div>` + answerView(r);
-        mathify(app); scrollTo(0, 0); bind();
-        $('#redo').onclick = () => doPractice(d);
+        box.innerHTML = `<div class="card"><h2>Kết quả luyện tập</h2><div class="score">${r.score}</div><button id="redo">Làm lại</button>${again}</div>` + answerView(r);
+        mathify(box); top(); bind();
+        $('#redo').onclick = () => doPractice(d, box);
       } catch (e) { $('#err').textContent = e.message; }
     };
   } catch (e) { alert(e.message); }
