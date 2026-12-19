@@ -380,7 +380,7 @@ async function classes() {
 async function results(id) {
   clearInterval(poll);
   const exam = data.exams.find(e => e.id === id);
-  app.innerHTML = `<div class="card"><h2>${esc(exam.title)}</h2><button id="ref">Làm mới</button><button id="pdfAll">Lưu PDF các bài đã nộp</button><button class="alt" id="exp">Xuất Excel</button><button class="red" id="clr">Xoá toàn bộ kết quả</button><div id="queue"></div><p class="muted" id="sum"></p><div id="tbl"></div></div>
+  app.innerHTML = `<div class="card"><h2>${esc(exam.title)}</h2><button id="ref">Làm mới</button><select id="pdfCls" style="width:auto"><option value="">Tất cả các lớp</option></select><button id="pdfAll">Lưu PDF bài làm</button><button class="alt" id="exp">Xuất Excel</button><button class="red" id="clr">Xoá toàn bộ kết quả</button><div id="queue"></div><p class="muted" id="sum"></p><div id="tbl"></div></div>
     <div class="card ${exam.monitor ? '' : 'hide'}"><h3>Màn hình đang thi (ảnh mới sau khoảng 45 giây)</h3><p><button class="alt" id="pgPrev">← Trang trước</button> <b id="pgInfo"></b> <button class="alt" id="pgNext">Trang sau →</button></p><div class="shots" id="shots"></div></div>`;
   let rows = [], busy = false, page = 0;
   const turn = d => guard(async () => { page += d; await refresh(); });
@@ -394,6 +394,13 @@ async function results(id) {
       if (got.waiting) $('#go').onclick = guard(async () => { if (confirm(`Cho ${got.queue.length} em đang chờ bắt đầu ngay?`)) { await call('startNow', { id }); await refresh(); } });
       clearInterval(poll); poll = setInterval(() => refresh().catch(() => {}), got.waiting ? 10000 : 30000);
       rows = got.rows.sort((a, b) => a.cls.localeCompare(b.cls) || a.name.localeCompare(b.name, 'vi'));
+      // Danh sách lớp có bài đã nộp, giữ nguyên lớp đang chọn
+      const picked = $('#pdfCls').value;
+      const withPapers = [...new Set(rows.filter(r => r.submittedAt).map(r => r.cls))].sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
+      if (document.activeElement !== $('#pdfCls')) {
+        $('#pdfCls').innerHTML = '<option value="">Tất cả các lớp</option>' + withPapers.map(c => `<option value="${esc(c)}">Lớp ${esc(c)} (${rows.filter(r => r.submittedAt && r.cls === c).length} bài)</option>`).join('');
+        $('#pdfCls').value = withPapers.includes(picked) ? picked : '';
+      }
       const roster = Object.entries(data.classes).filter(([c]) => !exam.classes.length || exam.classes.includes(c)).flatMap(([c, l]) => l.map(s => ({ ...s, cls: c })));
       const missing = roster.filter(s => !rows.some(r => r.cls === s.cls && r.code === s.code));
       $('#sum').textContent = `Đã nộp ${rows.filter(r => r.submittedAt).length} · Đang làm ${rows.filter(r => !r.submittedAt).length} · Chưa vào ${missing.length}` + (missing.length && missing.length <= 30 ? ': ' + missing.map(s => `${s.name} (${s.cls})`).join(', ') : '');
@@ -416,9 +423,11 @@ async function results(id) {
   };
   $('#ref').onclick = guard(refresh);
   $('#pdfAll').onclick = guard(async () => {
-    const done = rows.filter(r => r.submittedAt).map(r => r.id);
+    const cls = $('#pdfCls').value, given = n => n.split(' ').pop();
+    const done = rows.filter(r => r.submittedAt && (!cls || r.cls === cls)).sort((a, b) => a.cls.localeCompare(b.cls, 'vi', { numeric: true })
+      || given(a.name).localeCompare(given(b.name), 'vi') || a.name.localeCompare(b.name, 'vi')).map(r => r.id);
     if (!done.length) return alert('Chưa có bài nào đã nộp.');
-    await printPapers(id, done);
+    await printPapers(id, done, cls);
   });
   $('#pgPrev').onclick = turn(-1); $('#pgNext').onclick = turn(1);
   $('#exp').onclick = guard(async () => exportResults(rows));
@@ -652,7 +661,7 @@ function paperHtml(d, p) {
 }
 
 // Mở hộp thoại in của trình duyệt, chọn "Lưu dưới dạng PDF"
-async function printPapers(id, attemptIds) {
+async function printPapers(id, attemptIds, cls) {
   let area = $('#print');
   if (!area) { area = document.createElement('div'); area.id = 'print'; document.body.append(area); }
   area.innerHTML = '';
@@ -665,7 +674,7 @@ async function printPapers(id, attemptIds) {
   mathify(area);
   await Promise.all([...area.querySelectorAll('img')].map(i => i.decode().catch(() => {})));
   const old = document.title, one = attemptIds.length === 1 && d.papers[0];
-  document.title = (one ? `${one.cls} - ${one.name} - ${d.title}` : `Bài làm - ${d.title}`).replace(/[\\/:*?"<>|]/g, ' ');
+  document.title = (one ? `${one.cls} - ${one.name} - ${d.title}` : `Bài làm - ${cls ? 'Lớp ' + cls + ' - ' : ''}${d.title}`).replace(/[\\/:*?"<>|]/g, ' ');
   addEventListener('afterprint', () => { document.title = old; }, { once: true });
   print();
 }
