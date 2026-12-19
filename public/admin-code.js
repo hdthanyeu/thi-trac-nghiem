@@ -114,6 +114,30 @@ function docText(buf) {
   return tidy(text);
 }
 
+// Giữ nguyên định dạng: Word -> HTML, PDF -> ảnh từng trang (tối đa 12 trang)
+async function wordHtml(file) {
+  if (!window.mammoth) throw new Error('Chưa tải được thư viện đọc Word. Kiểm tra mạng rồi thử lại.');
+  const buf = await file.arrayBuffer();
+  let html = (await mammoth.convertToHtml({ arrayBuffer: buf })).value;
+  if (html.length > 450000) html = (await mammoth.convertToHtml({ arrayBuffer: buf }, { convertImage: mammoth.images.imgElement(() => Promise.resolve({ src: '' })) })).value.replace(/<img[^>]*>/g, '');
+  if (html.length > 450000) throw new Error('Tệp Word quá dài. Hãy chia thành nhiều bài hoặc bỏ tick "Giữ nguyên định dạng".');
+  return html;
+}
+async function pdfImages(file, onPage) {
+  const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  if (doc.numPages > 12) throw new Error('Tệp PDF có ' + doc.numPages + ' trang, tối đa 12 trang. Hãy cắt bớt hoặc bỏ tick "Giữ nguyên định dạng".');
+  const key = 'd' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4), out = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const pg = await doc.getPage(n), vp0 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: Math.min(2, 1100 / vp0.width) });
+    const cv = document.createElement('canvas'); cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
+    const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+    await pg.render({ canvasContext: ctx, viewport: vp }).promise;
+    let q = .78, d = cv.toDataURL('image/jpeg', q); while (d.length > 600000 && q > .3) { q -= .12; d = cv.toDataURL('image/jpeg', q); }
+    onPage?.(n, doc.numPages); await call('uploadPage', { key, n: n - 1, data: d }); out.push(d.length);
+  }
+  return { key, pages: doc.numPages };
+}
+
 async function readStatement(file) {
   const name = file.name.toLowerCase();
   if (name.endsWith('.pdf')) { const t = await pdfText(file); if (t.length < 20) throw new Error('Tệp PDF không có chữ (có thể là ảnh chụp). Hãy dùng tệp Word hoặc PDF có chữ.'); return t; }
@@ -162,6 +186,7 @@ function editCode(e) {
       p.title = c.querySelector('.pt').value; p.statement = c.querySelector('.ps').value;
       p.timeLimit = c.querySelector('.ptl').value; p.memLimit = c.querySelector('.pml').value; p.points = c.querySelector('.ppt').value;
       p.cmp = c.querySelector('.pcmp').value;
+      p.docKey = p.docKey; 
       p.fileIn = c.querySelector('.pfi').value.trim(); p.fileOut = c.querySelector('.pfo').value.trim();
       p.langs = [...c.querySelectorAll('.plang:checked')].map(l => l.value);
       p.samples = [...c.querySelectorAll('.sam')].map(s => ({ in: s.querySelector('.si').value, out: s.querySelector('.so').value })).filter(s => s.in || s.out);
@@ -175,17 +200,29 @@ function editCode(e) {
     app.querySelectorAll('[data-addt]').forEach(b => b.onclick = () => { grab(); problems[+b.dataset.addt].tests.push({ in: '', out: '', w: 1 }); draw(); });
     app.querySelectorAll('[data-addsam]').forEach(b => b.onclick = () => { grab(); problems[+b.dataset.addsam].samples.push({ in: '', out: '' }); draw(); });
     app.querySelectorAll('[data-delt]').forEach(b => b.onclick = () => { grab(); const [i, k] = b.dataset.delt.split('.').map(Number); problems[i].tests.splice(k, 1); draw(); });
+    app.querySelectorAll('[data-clrdoc]').forEach(b => b.onclick = () => { grab(); const p = problems[+b.dataset.clrdoc]; delete p.html; delete p.docKey; delete p.pages; draw(); });
+    app.querySelectorAll('#keepfmt').forEach(c => c.onchange = () => { window.__keepfmt = c.checked; });
     app.querySelectorAll('.sfile').forEach(inp => inp.onchange = guard(async () => {
       const f = inp.files[0]; if (!f) return;
       grab(); const i = +inp.dataset.i, p = problems[i];
-      const text = await readStatement(f);
+      const keep = document.querySelector('#keepfmt')?.checked !== false, nm = f.name.toLowerCase();
+      let text = '', fmtNote = '';
+      try { text = await readStatement(f); } catch (er) { if (!keep || nm.endsWith('.doc')) throw er; }
+      if (keep && nm.endsWith('.docx')) { p.html = await wordHtml(f); delete p.docKey; delete p.pages; fmtNote = ' Đã giữ nguyên định dạng Word (bảng, chữ đậm, ảnh).'; }
+      else if (keep && nm.endsWith('.pdf')) {
+        const b = inp.parentElement.querySelector('.fstat') || inp, note = t => { inp.title = t; };
+        const r = await pdfImages(f, (n, t) => note(`Đang xử lý trang ${n}/${t}`)); p.docKey = r.key; p.pages = r.pages; delete p.html; fmtNote = ` Đã giữ nguyên ${r.pages} trang PDF làm ảnh.`;
+        text = '';
+        if (!text) text = `(Đề bài là tệp PDF ${f.name}, ${r.pages} trang — xem ở khung đề bài của học sinh.)`;
+      } else { delete p.html; delete p.docKey; delete p.pages; }
       if (p.statement && p.statement.trim() && !confirm('Đề bài đang có nội dung. Thay bằng nội dung từ tệp?')) return draw();
       p.statement = text;
+      if (keep) { const fn = /\b([\w-]+\.(?:INP|IN|INPUT))\b/i.exec(text), fo = /\b([\w-]+\.(?:OUT|OUTPUT|ANS))\b/i.exec(text); if (fn && fo) { p.fileIn = fn[1]; p.fileOut = fo[1]; } }
       // Tên bài và tên đề lấy từ dòng đầu của tệp nếu đang để trống
-      const first = text.split('\n').find(l => l.trim());
+      const first = p.pages ? '' : text.split('\n').find(l => l.trim());
       if (!p.title?.trim() && first) p.title = first.trim().slice(0, 100);
       if (!x.title?.trim() && first) x.title = first.trim().slice(0, 100);
-      draw(); alert(`Đã nhập đề bài (${text.length} ký tự). Thầy/cô xem lại nội dung${/\.doc$/i.test(f.name) ? ', đặc biệt vì tệp .doc cũ có thể lẫn ký tự lạ' : ''}. Hình ảnh trong tệp không được nhập.`);
+      draw(); alert(`Đã nhập đề bài (${text.length} ký tự). Thầy/cô xem lại nội dung${/\.doc$/i.test(f.name) ? ', đặc biệt vì tệp .doc cũ có thể lẫn ký tự lạ' : ''}. ${fmtNote || ' Hình ảnh trong tệp không được nhập.'}`);
     }));
     app.querySelectorAll('.tfile').forEach(inp => inp.onchange = guard(async () => {
       grab(); const i = +inp.dataset.i, got = await readTestFiles(inp.files);
@@ -211,7 +248,8 @@ const newProblem = () => ({ title: '', statement: '', langs: ['python', 'cpp'], 
 function problemCard(p, i) {
   return `<section class="card prob" data-i="${i}"><div class="crow"><h3 style="margin:0">Bài ${i + 1}</h3><button class="red" data-delp="${i}">Xoá bài</button></div>
     <label>Tên bài<input class="pt" value="${esc(p.title || '')}"></label>
-    <p><b>Đề bài</b> — gõ trực tiếp hoặc nhập từ tệp máy tính: <input type="file" class="sfile" data-i="${i}" accept=".docx,.doc,.pdf"></p>
+    <p><b>Đề bài</b> — gõ trực tiếp hoặc nhập từ tệp máy tính: <input type="file" class="sfile" data-i="${i}" accept=".docx,.doc,.pdf"> <label style="display:inline;margin-left:10px"><input type="checkbox" id="keepfmt" ${window.__keepfmt === false ? '' : 'checked'}> Giữ nguyên định dạng của tệp (khuyên dùng)</label></p>
+    ${p.pages ? `<p class="muted">📄 Đang dùng đề dạng PDF ${p.pages} trang. <button class="alt" data-clrdoc="${i}">Bỏ, dùng chữ</button></p>` : p.html ? `<p class="muted">📄 Đang dùng đề giữ định dạng Word. <button class="alt" data-clrdoc="${i}">Bỏ, dùng chữ</button></p>` : ''}
     <label>Nội dung đề bài (mô tả, khuôn dạng dữ liệu vào/ra, giới hạn)<textarea class="ps" rows="9">${esc(p.statement || '')}</textarea></label>
     <div class="grid"><label>Thời gian (giây, Python tự nhân đôi)<input class="ptl" type="number" min="0.1" max="10" step="0.1" value="${p.timeLimit ?? 2}"></label>
       <label>Bộ nhớ (MB)<input class="pml" type="number" min="16" max="512" value="${p.memLimit ?? 256}"></label>
@@ -221,7 +259,7 @@ function problemCard(p, i) {
       <label>Tên tệp ra (ví dụ COIN.OUT)<input class="pfo" value="${esc(p.fileOut || '')}" placeholder="tự nhận từ đề bài"></label></div>
     <p class="muted" style="margin:2px 0 8px">Nếu có tên tệp: học sinh viết nhập/xuất qua tệp hay qua bàn phím (cin/cout, input/print) đều được chấm đúng. Để trống cả hai: hệ thống tự tìm tên tệp .INP/.OUT trong đề bài.</p>
     <p>Ngôn ngữ cho phép: ${['python', 'cpp'].map(l => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="plang" value="${l}" ${(p.langs || ['python', 'cpp']).includes(l) ? 'checked' : ''}>${CODE_LANG[l]}</label>`).join('')}</p>
-    <h4>Ví dụ hiện cho học sinh</h4>${(p.samples || []).map(s => `<div class="sam crow"><label>Nhập<textarea class="si" rows="3">${esc(s.in)}</textarea></label><label>Kết quả<textarea class="so" rows="3">${esc(s.out)}</textarea></label></div>`).join('')}
+    <h4>Ví dụ hiện cho học sinh</h4>${(p.samples?.length ? p.samples : [{ in: "", out: "" }]).map(s => `<div class="sam crow"><label>Nhập<textarea class="si" rows="3">${esc(s.in)}</textarea></label><label>Kết quả<textarea class="so" rows="3">${esc(s.out)}</textarea></label></div>`).join('')}
     <button class="alt" data-addsam="${i}">+ Thêm ví dụ</button>
     <h4>Bộ test chấm điểm (học sinh không thấy) — ${(p.tests || []).length} test</h4>
     <p class="muted">Nạp test từ tệp .zip: trong zip có một thư mục, thư mục đó chứa các thư mục Test01, Test02… và mỗi thư mục có một tệp nhập (.INP) và một tệp kết quả (.OUT). Cũng nhận nhiều tệp rời (1.in – 1.out, 2.in – 2.out…). Hoặc nhập tay từng test bên dưới.</p>

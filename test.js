@@ -337,6 +337,18 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   assert.ok(mk.id, 'tạo đề lập trình ' + JSON.stringify(mk));
   const ge = await call('getExam', { token: T, id: mk.id });
   assert.equal(ge.exam.problems[0].tests.length, 3, 'giáo viên đọc lại được bộ test');
+  // Đề bài dạng ảnh trang PDF và HTML Word
+  const jpg = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+  const up = await call('uploadPage', { token: T, key: 'dockey12345', n: 0, data: jpg }); assert.equal(up.code, 200, JSON.stringify(up));
+  assert.notEqual((await call('uploadPage', { token: T, key: 'dockey12345', n: 0, data: 'data:text/html;base64,AAAA' })).code, 200, 'chỉ nhận ảnh jpeg');
+  const mk2 = await call('saveExam', { token: T, exam: { kind: 'code', title: 'Đề dạng PDF', subject: 'Tin', open: true, lobby: false, classes: ['12A1'], duration: 30, monitor: false, problems: [
+    { title: 'A', statement: '', docKey: 'dockey12345', pages: 1, tests: [{ in: '1\n', out: '1\n' }] }, { title: 'B', statement: '', html: '<p>Đề <b>Word</b></p>', tests: [{ in: '1\n', out: '1\n' }] }] } });
+  assert.ok(mk2.id, JSON.stringify(mk2));
+  const st0 = await call('start', { examId: mk2.id, name: 'Trần Thị Bình', cls: '12A1', device: 'device-doc1' });
+  assert.equal(st0.code, 200, JSON.stringify(st0)); assert.equal(st0.problems[0].pages, 1); assert.ok(st0.problems[1].html.includes('Word'));
+  const dp = await call('docPage', { examId: mk2.id, attemptId: st0.attemptId, key: st0.key, pi: 0, n: 0 }); assert.equal(dp.data, jpg);
+  assert.notEqual((await call('docPage', { examId: mk2.id, attemptId: st0.attemptId, key: st0.key, pi: 1, n: 0 })).code, 200);
+  assert.notEqual((await call('docPage', { examId: mk2.id, attemptId: st0.attemptId, key: 'sai', pi: 0, n: 0 })).code, 200, 'phải có khoá bài làm');
   const who = { name: 'Nguyễn Văn An', cls: '12A1' };
   const st = await call('start', { examId: mk.id, ...who, device: 'device-code1' });
   assert.equal(st.code, 200, JSON.stringify(st));

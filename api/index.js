@@ -119,7 +119,7 @@ async function judged(f) {
 }
 const testsOf = id => cached('ct:' + id, async () => JSON.parse(await redis('GET', 'code:' + id) || '{}'));
 const codeLayout = e => e.problems.map((_, i) => ({ qi: i, order: [] }));
-const publicProblems = e => e.problems.map(p => ({ id: p.id, title: p.title, statement: p.statement, samples: p.samples, langs: p.langs, timeLimit: p.timeLimit, memLimit: p.memLimit }));
+const publicProblems = e => e.problems.map(p => ({ id: p.id, title: p.title, statement: p.statement, html: p.html, pages: p.pages, fileIn: p.fileIn, fileOut: p.fileOut, samples: p.samples, langs: p.langs, timeLimit: p.timeLimit, memLimit: p.memLimit }));
 const cleanCode = (e, answers) => e.problems.map((p, i) => {
   const a = answers?.[i];
   if (!a || typeof a.code !== 'string') return null;
@@ -360,6 +360,14 @@ const student = {
     return session(exam, att);
   },
 
+  async docPage(b) {
+    const { exam } = await getAttempt(b), p = exam.problems?.[b.pi];
+    need(p?.docKey && Number.isInteger(b.n) && b.n >= 0 && b.n < p.pages, 'Không có trang này.', 404);
+    const data = await redis('GET', 'docp:' + p.docKey + ':' + b.n);
+    need(data, 'Trang đề bị mất, báo thầy/cô.', 404);
+    return { data };
+  },
+
   async resume(b) {
     const { att, exam } = await getAttempt(b);
     const res = await getH('res:' + exam.id, att.id);
@@ -469,14 +477,16 @@ async function saveCodeExam(e) {
   const tests = {};
   let bytes = 0;
   const problems = e.problems.map((p, i) => {
-    need(String(p.title || '').trim() && String(p.statement || '').trim(), 'Bài ' + (i + 1) + ' thiếu tên hoặc đề bài.');
+    const pages = /^[\w-]{8,30}$/.test(p.docKey || '') ? Math.min(12, Math.max(0, Math.floor(Number(p.pages) || 0))) : 0;
+    const html = !pages && typeof p.html === 'string' ? p.html.slice(0, 460000) : '';
+    need(String(p.title || '').trim() && (String(p.statement || '').trim() || pages || html), 'Bài ' + (i + 1) + ' thiếu tên hoặc đề bài.');
     const id = /^[\w-]{3,20}$/.test(p.id || '') ? p.id : randomUUID().slice(0, 8);
     const list = (Array.isArray(p.tests) ? p.tests : []).slice(0, 60).map(t => ({ in: String(t.in ?? '').replace(/\r/g, ''), out: String(t.out ?? '').replace(/\r/g, ''), w: num(t.w, 1, 0, 100) || 1 }));
     need(list.length, 'Bài ' + (i + 1) + ' chưa có bộ test.');
     list.forEach(t => bytes += t.in.length + t.out.length);
     tests[id] = list;
     const langs = ['python', 'cpp'].filter(l => (p.langs || []).includes(l));
-    return { id, title: String(p.title).trim().slice(0, 150), statement: String(p.statement).slice(0, 20000), langs: langs.length ? langs : ['python', 'cpp'],
+    return { id, title: String(p.title).trim().slice(0, 150), statement: String(p.statement || '').slice(0, 20000), ...(pages ? { docKey: p.docKey, pages } : {}), ...(html ? { html } : {}), langs: langs.length ? langs : ['python', 'cpp'],
       samples: (Array.isArray(p.samples) ? p.samples : []).slice(0, 5).map(x => ({ in: String(x.in ?? '').slice(0, 2000), out: String(x.out ?? '').slice(0, 2000) })),
       ...fileNames(p),
       timeLimit: num(p.timeLimit, 2, .1, 10), memLimit: num(p.memLimit, 256, 16, 512), points: num(p.points, 1, 0, 100) || 1, cmp: p.cmp === 'tokens' ? 'tokens' : 'lines' };
@@ -492,6 +502,10 @@ async function saveCodeExam(e) {
   if (out.open && !old?.open && out.opensAt && out.opensAt < Date.now() - 12 * 3600000) out.opensAt = 0;
   await redis('SET', 'code:' + out.id, JSON.stringify(tests));
   await setH('exams', out.id, out);
+  // Xoá trang ảnh của đề cũ nếu đã thay bằng tệp khác
+  const keep = new Set(problems.map(p => p.docKey).filter(Boolean)), drop = [];
+  for (const op of old?.problems || []) if (op.docKey && !keep.has(op.docKey)) for (let n = 0; n < (op.pages || 0); n++) drop.push('docp:' + op.docKey + ':' + n);
+  if (drop.length) await redis('DEL', ...drop);
   return { id: out.id };
 }
 
@@ -593,6 +607,12 @@ const admin = {
     for (const s of list) { need(!seen.has(norm(s.code)), 'Trùng mã học sinh: ' + s.code); seen.add(norm(s.code)); }
     await setH('classes', cls, list);
     return { count: list.length };
+  },
+  async uploadPage({ key, n, data }) {
+    need(/^[\w-]{8,30}$/.test(key || '') && Number.isInteger(n) && n >= 0 && n < 12, 'Trang không hợp lệ.');
+    need(/^data:image\/jpeg;base64,[\w+/=]+$/.test(data || '') && data.length < 900000, 'Ảnh trang quá lớn hoặc sai định dạng.');
+    await redis('SET', 'docp:' + key + ':' + n, data);
+    return {};
   },
   async saveClassSubjects({ cls, subjects }) {
     need(await getH('classes', String(cls)), 'Không có lớp này.');
