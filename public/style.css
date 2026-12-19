@@ -244,3 +244,24 @@ details{margin-top:10px}summary{cursor:pointer;color:#475569}
 .qe .qh{display:flex;gap:10px;align-items:center}.qe .qh .red{margin-left:auto}
 .qe textarea{min-height:60px}.qo{display:flex;gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap}.qo input[type=text],.qo input:not([type]){flex:1;min-width:160px}
 .qo .rad{display:flex;align-items:center;gap:4px;white-space:nowrap;margin:0}.qo select{width:auto}
+
+/* Bài giảng chuyển thành ảnh: nút tiến, lùi, thoát ở cả chế độ toàn màn hình */
+.imgdeck{background:#0b1220;padding:10px;border-radius:16px;outline:none}
+.istage{position:relative;background:#000;border-radius:10px;overflow:hidden;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;user-select:none}
+.simg{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;cursor:pointer;display:block}
+.imsg{position:absolute;color:#cbd5e1}
+.inav{position:absolute;top:50%;transform:translateY(-50%);margin:0;width:46px;height:70px;padding:0;border-radius:12px;background:#0f172acc;color:#fff;font-size:34px;line-height:1;opacity:.0;transition:opacity .2s}
+.iprev{left:8px}.inext{right:8px}.istage:hover .inav,.inav:focus-visible{opacity:.9}.inav:disabled{opacity:0!important}
+.itop{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;gap:12px;padding:8px 14px;color:#fff;background:linear-gradient(#000a,#0000);opacity:0;transition:opacity .2s}
+.istage:hover .itop{opacity:1}.itop .dprog{flex:1}.iexit,.ibot{display:none}
+.imgdeck .dctl{display:flex}
+.imgdeck:fullscreen{display:flex;flex-direction:column;justify-content:center;padding:0;border-radius:0;background:#000}
+.imgdeck:fullscreen .istage{aspect-ratio:auto;width:100vw;height:100vh;border-radius:0}
+.imgdeck:fullscreen .dctl{display:none}
+.imgdeck:fullscreen .iexit{display:block;margin:0;padding:8px 14px;border-radius:99px;background:#dc2626;color:#fff}
+.imgdeck:fullscreen .itop{opacity:1}
+.imgdeck:fullscreen .inav{opacity:.8;width:60px;height:96px;font-size:44px}
+.imgdeck:fullscreen .ibot{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:8px 14px;border-radius:99px;background:#0f172ae6;color:#fff;font-size:18px}
+.imgdeck:fullscreen .ibot button{margin:0;padding:10px 20px;border-radius:99px;font-size:17px}
+.imgdeck:fullscreen .ibot .iexit2{background:#dc2626}
+@media(max-width:640px){.inav{opacity:.7;width:38px;height:56px;font-size:28px}}

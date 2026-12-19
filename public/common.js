@@ -89,6 +89,9 @@ function embedUrl(raw) {
   let u = String(raw || '').trim();
   const fr = /<iframe[^>]*\ssrc=["']([^"']+)["']/i.exec(u); if (fr) u = fr[1].replace(/&amp;/g, '&');
   if (!u) return '';
+  // Bài giảng đã chuyển thành ảnh từng slide (thư mục trong public/bai-giang): chiếu ngay trên trang, có nút tiến, lùi, toàn màn hình
+  if (/^slides:[\w-]{1,80}$/i.test(u)) return 'slides:' + u.slice(7);
+  if (/^[\w-]{1,80}$/.test(u)) return 'slides:' + u;
   // Tệp PowerPoint trên Google Drive: mặc định chiếu bằng PowerPoint trực tuyến (giữ hiệu ứng); gõ "xem:" trước liên kết để dùng trình xem của Drive
   const dr = /^(xem:)?\s*https?:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?[^#]*?id=)([\w-]{15,})/i.exec(u);
   if (dr) return dr[1] ? `https://drive.google.com/file/d/${dr[2]}/preview` : 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent('https://drive.google.com/uc?export=download&id=' + dr[2]);
@@ -101,14 +104,51 @@ function embedUrl(raw) {
   if (/\.pptx?($|[?#])/i.test(u) && !/officeapps\.live\.com/.test(u)) return 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(u);
   return u;
 }
-const embedView = l0 => { const l = { ...l0, embed: embedUrl(l0.embed) || l0.embed }; return `<div class="deck embedded"><div class="eframe"><iframe src="${esc(l.embed)}" allowfullscreen allow="fullscreen" loading="lazy" title="Bài giảng"></iframe></div>
+const slideDeck = name => `<div class="deck imgdeck" data-name="${esc(name)}" tabindex="0"><div class="istage"><img class="simg" alt="Slide"><p class="imsg muted">Đang tải bài giảng…</p>
+  <button type="button" class="inav iprev" title="Slide trước">‹</button><button type="button" class="inav inext" title="Slide tiếp">›</button>
+  <div class="itop"><b class="icount">1 / 1</b><div class="dprog"><i></i></div><button type="button" class="iexit">✕ Thoát toàn màn hình</button></div>
+  <div class="ibot"><button type="button" class="iprev2">◀ Lùi</button><b class="icount2"></b><button type="button" class="inext2">Tiến ▶</button><button type="button" class="iexit2">✕ Thoát</button></div></div>
+  <div class="dctl"><button type="button" class="alt iprev2">← Slide trước</button><button type="button" class="alt ifull">⛶ Toàn màn hình</button><button type="button" class="inext2">Slide tiếp →</button></div></div>`;
+const embedView = l0 => { const l = { ...l0, embed: embedUrl(l0.embed) || l0.embed }; if (l.embed.startsWith('slides:')) return slideDeck(l.embed.slice(7)); return `<div class="deck embedded"><div class="eframe"><iframe src="${esc(l.embed)}" allowfullscreen allow="fullscreen" loading="lazy" title="Bài giảng"></iframe></div>
   <div class="dctl"><button type="button" class="alt dfull">⛶ Toàn màn hình</button><a class="btnlink" href="${esc(l.embed)}" target="_blank" rel="noopener">↗ Mở ở cửa sổ mới</a></div></div>`; };
 const deckView = l => l.embed ? embedView(l) : !l.slides?.length ? '' : `<div class="deck" tabindex="0"><div class="dbar"><b class="dcount">1 / ${l.slides.length}</b><div class="dprog"><i></i></div></div>
   <div class="stage">${l.slides.map((s, i) => `<section class="slide${i ? '' : ' on'}">${s.title ? `<h3>${esc(s.title)}</h3>` : ''}<div class="sbody">${rich(s.body, l.images)}</div></section>`).join('')}</div>
   <div class="dctl"><button type="button" class="alt dprev">← Slide trước</button><button type="button" class="alt dfull">⛶ Toàn màn hình</button><button type="button" class="dnext">Slide tiếp →</button></div></div>`;
+async function initImgDeck(d) {
+  const name = d.dataset.name, img = d.querySelector('.simg'), msg = d.querySelector('.imsg');
+  let n = 0, i = 0, S = [], NS = 0;
+  try { const j = await (await fetch(`/bai-giang/${name}/slides.json`, { cache: 'no-cache' })).json(); n = j.n | 0; S = j.s || []; NS = j.ns | 0; } catch {}
+  if (!n) { msg.textContent = `Chưa có ảnh bài giảng "${name}". Giáo viên cần đưa bài vào thư mục bai-giang.`; msg.classList.add('err'); return; }
+  msg.remove();
+  const src = k => `/bai-giang/${name}/${String(k + 1).padStart(2, '0')}.jpg`;
+  const show = k => {
+    i = Math.min(Math.max(k, 0), n - 1); img.src = src(i);
+    const t = S.length && NS ? `Slide ${S[i]} / ${NS}` : `${i + 1} / ${n}`; d.querySelector('.icount').textContent = t; d.querySelector('.icount2').textContent = t;
+    d.querySelector('.dprog i').style.width = ((i + 1) / n * 100) + '%';
+    d.querySelectorAll('.iprev,.iprev2').forEach(b => b.disabled = i === 0); d.querySelectorAll('.inext,.inext2').forEach(b => b.disabled = i === n - 1);
+    if (i + 1 < n) new Image().src = src(i + 1);
+  };
+  const full = () => document.fullscreenElement ? document.exitFullscreen() : d.requestFullscreen?.();
+  d.querySelectorAll('.iprev,.iprev2').forEach(b => b.onclick = e => { e.stopPropagation(); show(i - 1); });
+  d.querySelectorAll('.inext,.inext2').forEach(b => b.onclick = e => { e.stopPropagation(); show(i + 1); });
+  d.querySelectorAll('.ifull').forEach(b => b.onclick = full);
+  d.querySelectorAll('.iexit,.iexit2').forEach(b => b.onclick = e => { e.stopPropagation(); document.fullscreenElement && document.exitFullscreen(); });
+  img.onclick = e => show(e.offsetX > img.clientWidth / 2 ? i + 1 : i - 1);
+  d.onkeydown = e => {
+    if (['ArrowRight', 'PageDown', ' ', 'Enter'].includes(e.key)) { show(i + 1); e.preventDefault(); }
+    else if (['ArrowLeft', 'PageUp', 'Backspace'].includes(e.key)) { show(i - 1); e.preventDefault(); }
+    else if (e.key === 'Home') show(0); else if (e.key === 'End') show(n - 1);
+  };
+  let sx = 0; d.ontouchstart = e => { sx = e.touches[0].clientX; };
+  d.ontouchend = e => { const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 50) show(dx < 0 ? i + 1 : i - 1); };
+  d.addEventListener('fullscreenchange', () => d.focus());
+  show(0);
+}
+
 function initDeck(root) {
+  root.querySelectorAll('.imgdeck').forEach(initImgDeck);
   root.querySelectorAll('.deck.embedded').forEach(d => { d.querySelector('.dfull').onclick = () => document.fullscreenElement ? document.exitFullscreen() : d.requestFullscreen?.(); });
-  root.querySelectorAll('.deck:not(.embedded)').forEach(d => {
+  root.querySelectorAll('.deck:not(.embedded):not(.imgdeck)').forEach(d => {
     const sl = [...d.querySelectorAll('.slide')]; let i = 0;
     const show = n => { i = Math.min(Math.max(n, 0), sl.length - 1); sl.forEach((s, k) => s.classList.toggle('on', k === i));
       d.querySelector('.dcount').textContent = `${i + 1} / ${sl.length}`; d.querySelector('.dprog i').style.width = ((i + 1) / sl.length * 100) + '%';

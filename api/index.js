@@ -395,7 +395,7 @@ const admin = {
       used.add(id); q.id = id;
     });
     // Bài giảng PowerPoint: mỗi slide gồm tiêu đề và nội dung chữ (hình nằm trong images)
-    const embed = /^https:\/\/[^\s"'<>]{4,900}$/.test(String(l.embed || '').trim()) ? String(l.embed).trim() : '';
+    const embed = /^(https:\/\/[^\s"'<>]{4,900}|slides:[\w-]{1,80})$/.test(String(l.embed || '').trim()) ? String(l.embed).trim() : '';
     const slides = (Array.isArray(l.slides) ? l.slides : []).slice(0, 120).map(s => ({ title: String(s?.title || '').slice(0, 200), body: String(s?.body || '').slice(0, 6000) }));
     const body = JSON.stringify({ embed, embedRaw: String(l.embedRaw || '').slice(0, 1200), slides, text: String(l.text || ''), html: String(l.html || ''), images: l.images || {},
       videos: (l.videos || []).map(v => String(v).trim()).filter(v => /^https:\/\//.test(v)).slice(0, 30),
