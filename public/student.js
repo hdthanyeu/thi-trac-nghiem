@@ -75,7 +75,8 @@ async function home() {
     e.preventDefault();
     const err = $('#err'); err.textContent = '';
     try {
-      Object.assign(me, await api('signin', { name: $('#name').value, cls: $('#cls').value, code: $('#code').value }));
+      const { home: first, ...who } = await api('signin', { name: $('#name').value, cls: $('#cls').value, code: $('#code').value });
+      Object.assign(me, who); window.__h0 = Promise.resolve(first);
       const rem = $('#rem').checked; store.set('last', rem ? { name: me.name, cls: me.cls, code: me.code } : null);
       saveMe(rem); await home();
     } catch (x) {

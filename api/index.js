@@ -186,8 +186,10 @@ const student = {
     const known = Object.keys(await classesNow());
     // Đã có danh sách lớp thì phải đúng lớp, đúng họ tên
     const who = await identify({ classes: [], mode: known.length ? 'exam' : 'practice' }, { name, cls, code });
-    return { name: who.name, cls: who.cls, code: who.code };
+    // Trả luôn dữ liệu trang chủ để em không phải chờ thêm một lượt gọi nữa
+    return { name: who.name, cls: who.cls, code: who.code, home: await student.home({ cls: who.cls }) };
   },
+  ping() { return {}; },
 
   // Học sinh trong phòng chờ hỏi định kỳ xem đã được làm bài chưa
   async ready({ ticket }) {
