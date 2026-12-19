@@ -136,6 +136,33 @@ async function readPptx(file, images) {
   return res;
 }
 
+// Word tự đánh chữ cái A, B, C, D cho danh sách (không phải chữ gõ): đọc kiểu đánh số và dấu gạch chân của chữ cái từ chính tệp
+async function listInfo(file) {
+  try {
+    if (!window.JSZip) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
+    const zip = await JSZip.loadAsync(await file.arrayBuffer());
+    const X = async p => { const f = zip.file(p); return f ? new DOMParser().parseFromString(await f.async('string'), 'application/xml') : null; };
+    const [doc, num, sty] = [await X('word/document.xml'), await X('word/numbering.xml'), await X('word/styles.xml')];
+    if (!doc) return null;
+    const attr = (n, a) => n?.getAttribute(a), first = (n, t) => n?.getElementsByTagName(t)[0];
+    const abs = {}, fmtOf = {};
+    for (const a of num?.getElementsByTagName('w:abstractNum') || []) for (const l of a.getElementsByTagName('w:lvl')) abs[attr(a, 'w:abstractNumId') + '|' + attr(l, 'w:ilvl')] = attr(first(l, 'w:numFmt'), 'w:val');
+    for (const n of num?.getElementsByTagName('w:num') || []) for (let k = 0; k < 9; k++) fmtOf[attr(n, 'w:numId') + '|' + k] = abs[attr(first(n, 'w:abstractNumId'), 'w:val') + '|' + k];
+    const styleNum = {};
+    for (const s of sty?.getElementsByTagName('w:style') || []) { const np = first(first(s, 'w:pPr'), 'w:numPr'); if (np) styleNum[attr(s, 'w:styleId')] = { id: attr(first(np, 'w:numId'), 'w:val'), lvl: attr(first(np, 'w:ilvl'), 'w:val') || '0' }; }
+    const out = [];
+    for (const p of doc.getElementsByTagName('w:p')) {
+      const pPr = [...p.children].find(c => c.nodeName === 'w:pPr');
+      const np = first(pPr, 'w:numPr'), st = styleNum[attr(first(pPr, 'w:pStyle'), 'w:val')];
+      const id = np ? attr(first(np, 'w:numId'), 'w:val') : st?.id, lvl = (np && attr(first(np, 'w:ilvl'), 'w:val')) || st?.lvl || '0';
+      if (!id || id === '0') continue;
+      const rPr = [...(pPr?.children || [])].find(c => c.nodeName === 'w:rPr'), u = first(rPr, 'w:u');
+      out.push({ fmt: fmtOf[id + '|' + lvl] || '', ul: !!u && attr(u, 'w:val') !== 'none' });
+    }
+    return out;
+  } catch { return null; }
+}
+
 async function docxDom(file, images) {
   // Đoạn văn thụt lề bằng thước của Word: đổi thành dấu cách để giữ thụt đầu dòng
   const transformDocument = mammoth.transforms.paragraph(p => {
@@ -150,6 +177,22 @@ async function docxDom(file, images) {
     while (images['h' + (++n)]);
     const k = 'h' + n;
     try { images[k] = await shrink(img.src); img.replaceWith(`[[img:${k}]]`); } catch { img.replaceWith('[hình không đọc được]'); }
+  }
+  // Danh sách Word tự đánh chữ cái: thêm lại "A.", "B." vào đầu dòng; chữ cái gạch chân (hoặc cả dòng gạch chân) là đáp án đúng
+  const info = await listInfo(file), lis = [...doc.querySelectorAll('li')];
+  if (info && info.length === lis.length) lis.forEach((li, i) => li._i = info[i]);
+  for (const ol of doc.querySelectorAll('ol')) {
+    const items = [...ol.children].filter(c => c.tagName === 'LI');
+    if (!items.length) continue;
+    const prev = ol.previousElementSibling?.textContent || '';
+    const guess = !/Letter$/.test(items[0]._i?.fmt || '') && items.length >= 2 && items.length <= 4 && /^\s*Câu\s*\d+/i.test(prev) ? 'upperLetter' : '';
+    items.forEach((li, k) => {
+      const fmt = /Letter$/.test(li._i?.fmt || '') ? li._i.fmt : guess;
+      if (!/Letter$/.test(fmt) || /^\s*\*?\s*[A-Da-d][.)]\s/.test(li.textContent)) return;
+      const whole = [...li.querySelectorAll('u')].some(u => u.textContent.trim() && u.textContent.trim() === li.textContent.trim());
+      const upper = fmt === 'upperLetter';
+      li.prepend((li._i?.ul || whole ? '*' : '') + (upper ? 'ABCDEFGH'[k] + '. ' : 'abcdefgh'[k] + ') '));
+    });
   }
   // Phương án được gạch chân nghĩa là đáp án đúng
   for (const u of doc.querySelectorAll('u')) {
