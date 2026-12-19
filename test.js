@@ -274,3 +274,24 @@ console.log('KIỂM TRA BÀI GIẢNG NHÚNG ĐẠT');
 const sp = parseExam('Câu 1 (Mức độ Nhận biết): Hỏi?\nA . một\n*B . hai\nC . ba\nD . bốn\nGiải thích: vì hai');
 assert.equal(sp.errors.length, 0); assert.equal(sp.questions[0].opts[1], 'hai'); assert.equal(sp.questions[0].ans, 1);
 console.log('KIỂM TRA PHƯƠNG ÁN "A ." ĐẠT');
+
+// Sửa đáp án câu hỏi ôn tập: chấm lại bài đã làm, em đang làm dở vẫn nộp được
+const { token: t13 } = await call('login', { password: 'matkhauthu1' });
+const qz = [{ type: 'mc', q: 'Một?', opts: ['a', 'b', 'c', 'd'], ans: 0 }, { type: 'mc', q: 'Hai?', opts: ['a', 'b'], ans: 1 }];
+const e1 = await call('saveLesson', { token: t13, lesson: { title: 'Sua', quiz: qz, readMinutes: 0, published: true } });
+const e1d = await call('lesson', { id: e1.id, name: 'Nguyễn Văn An', cls: '12A1' });
+const pa = await call('practice', { ticket: e1d.ticket });
+const pb = await call('practice', { ticket: e1d.ticket });   // em thứ hai đang làm dở (phiếu cũ)
+// đáp án đúng ban đầu: câu 1 = a (gốc 0), câu 2 = b (gốc 1); học sinh chọn theo nội dung
+const pick = (p, by) => p.questions.map(q => q.opts.indexOf(by[q.q]));
+await call('answer', { sheet: pa.sheet, answers: pick(pa, { 'Một?': 'a', 'Hai?': 'b' }) });
+const lsAll = await call('lessons', { token: t13 });
+const cur = (await call('getLesson', { token: t13, id: e1.id })).lesson ?? (await call('getLesson', { token: t13, id: e1.id }));
+const q2 = cur.quiz.map(q => ({ ...q })); q2[0].ans = 2;      // sửa: đáp án câu 1 là c
+const sv = await call('saveLesson', { token: t13, lesson: { ...cur, quiz: q2 } });
+assert.equal(sv.regraded.total, 1); assert.equal(sv.regraded.changed, 1, 'điểm bài đã làm được chấm lại');
+const ra = await call('answer', { sheet: pb.sheet, answers: pick(pb, { 'Một?': 'c', 'Hai?': 'b' }) });
+assert.equal(ra.score, 10, 'phiếu cũ vẫn nộp được và chấm theo đáp án mới');
+const stt2 = await call('lessonStats', { token: t13 });
+assert.ok(Object.values(stt2.data[e1.id].tries).some(a => a.some(x => x.score === 5)), 'lần làm cũ còn 5 điểm sau khi đổi đáp án');
+console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');

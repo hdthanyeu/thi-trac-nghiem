@@ -221,6 +221,42 @@ async function readLessonFile(file, images) {
   return { html: theory, quiz: parsed.questions, errors: parsed.errors, points: sectionPoints(rest, parsed.questions) };
 }
 
+// Sửa từng câu hỏi luyện tập: nội dung, phương án, đáp án đúng, giải thích
+function quizEditor(box, getQuiz, onEdit) {
+  const L = 'ABCDEFGH', l2 = 'abcdefgh', val = v => esc(v ?? '');
+  const card = (q, i) => `<div class="card qe" data-i="${i}"><div class="qh"><b>Câu ${i + 1}</b> <span class="muted">${q.type === 'mc' ? 'Phần I · nhiều phương án' : q.type === 'tf' ? 'Phần II · Đúng/Sai' : 'Phần III · trả lời ngắn'}</span><button type="button" class="red qdel">Xoá câu</button></div>
+    <label>Nội dung câu hỏi<textarea class="qq">${val(q.q)}</textarea></label>
+    ${q.type === 'mc' ? q.opts.map((o, k) => `<div class="qo"><label class="rad"><input type="radio" name="ans${i}" value="${k}" ${q.ans === k ? 'checked' : ''}> ${L[k]} (đáp án đúng)</label><input class="qopt" data-k="${k}" value="${val(o)}"></div>`).join('') + `<button type="button" class="alt qaddopt">+ Phương án</button><button type="button" class="alt qdelopt" ${q.opts.length <= 2 ? 'disabled' : ''}>− Bớt phương án</button>`
+    : q.type === 'tf' ? q.items.map((o, k) => `<div class="qo"><b>${l2[k]})</b> <input class="qit" data-k="${k}" value="${val(o.t)}"><select class="qv" data-k="${k}"><option value="1" ${o.v ? 'selected' : ''}>Đúng</option><option value="0" ${o.v ? '' : 'selected'}>Sai</option></select><input class="qie" data-k="${k}" placeholder="Giải thích ý này (không bắt buộc)" value="${val(o.ex)}"></div>`).join('')
+    : `<label>Đáp án (nhiều đáp án chấp nhận thì cách nhau dấu |)<input class="qa" value="${val(q.ans)}"></label>`}
+    <label>Giải thích (hiện sau khi học sinh nộp bài)<textarea class="qx">${val(q.explain)}</textarea></label></div>`;
+  const draw = () => { box.innerHTML = getQuiz().map(card).join('') + `<p><b>Thêm câu:</b> <button type="button" class="alt qadd" data-t="mc">+ Nhiều phương án</button><button type="button" class="alt qadd" data-t="tf">+ Đúng/Sai</button><button type="button" class="alt qadd" data-t="sa">+ Trả lời ngắn</button></p>`; };
+  box.oninput = box.onchange = e => {
+    const c = e.target.closest('.qe'); if (!c) return;
+    const q = getQuiz()[+c.dataset.i], t = e.target, k = +t.dataset.k, cl = t.classList;
+    if (cl.contains('qq')) q.q = t.value;
+    else if (cl.contains('qopt')) q.opts[k] = t.value;
+    else if (t.type === 'radio') q.ans = +t.value;
+    else if (cl.contains('qit')) q.items[k].t = t.value;
+    else if (cl.contains('qv')) q.items[k].v = t.value === '1';
+    else if (cl.contains('qie')) { if (t.value.trim()) q.items[k].ex = t.value; else delete q.items[k].ex; }
+    else if (cl.contains('qa')) q.ans = t.value;
+    else if (cl.contains('qx')) { if (t.value.trim()) q.explain = t.value; else delete q.explain; }
+    onEdit();
+  };
+  box.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const quiz = getQuiz(), c = b.closest('.qe'), q = c && quiz[+c.dataset.i];
+    if (b.classList.contains('qdel') && confirm('Xoá câu này? Các bài học sinh đã làm sẽ được chấm lại không tính câu này.')) quiz.splice(+c.dataset.i, 1);
+    else if (b.classList.contains('qaddopt')) { if (q.opts.length < 8) q.opts.push(''); }
+    else if (b.classList.contains('qdelopt')) { if (q.opts.length > 2) { q.opts.pop(); if (q.ans >= q.opts.length) q.ans = 0; } }
+    else if (b.classList.contains('qadd')) quiz.push({ mc: { type: 'mc', q: '', opts: ['', '', '', ''], ans: 0 }, tf: { type: 'tf', q: '', items: [0, 1, 2, 3].map(() => ({ t: '', v: true })) }, sa: { type: 'sa', q: '', ans: '' } }[b.dataset.t]);
+    else return;
+    draw(); onEdit();
+  };
+  draw();
+}
+
 function quizView(quiz, images) {
   return quiz.map((q, i) => `<div class="card"><p class="q"><b>Câu ${i + 1}.</b> ${rich(q.q, images)}</p>${q.type === 'mc' ? q.opts.map((o, k) => `<div class="opt ${k === q.ans ? 'ok' : ''}">${'ABCD'[k]}. ${rich(o, images)}</div>`).join('')
     : q.type === 'tf' ? q.items.map((o, k) => `<div class="opt ${o.v ? 'ok' : 'bad'}">${'abcd'[k]}) ${rich(o.t, images)} — <i>${o.v ? 'Đúng' : 'Sai'}</i></div>${explainHtml(o.ex, images)}`).join('')
@@ -410,6 +446,7 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     <p><b>Dành cho lớp</b> (chỉ để ghi chú)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
     <div class="card"><h3>Tải nguyên tệp ôn tập (Word .docx)</h3><p class="muted">Tệp gồm <b>phần kiến thức</b> rồi đến <b>phần luyện tập</b> (bắt đầu bằng "PHẦN B" hoặc "LUYỆN TẬP"). Đáp án: gạch chân chữ cái đầu. Giải thích: thêm dòng "Giải thích: ..." ngay dưới các phương án.</p>
     <input type="file" id="whole" accept=".docx"><p id="info"></p><button class="alt" id="drop">Bỏ tệp đã tải</button>
+    <p><button type="button" class="alt" id="qtoggle">✏️ Sửa từng câu hỏi và đáp án</button></p><div id="qedit" class="hide"></div>
     <label>Số phút học sinh phải đọc lý thuyết mới được luyện tập (0 = không bắt buộc)<input type="number" min="0" max="180" id="mins" value="${x.readMinutes ?? 5}"></label>
     <label><input type="checkbox" id="mix" ${x.shuffle === false ? '' : 'checked'}>Đảo câu và phương án mỗi lần làm</label></div>
     <label>Nội dung gõ thêm (không bắt buộc)<textarea id="text" placeholder="Gõ hoặc dán nội dung ôn tập">${esc(x.text)}</textarea></label>
@@ -443,10 +480,14 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     $('#prev').click();
   });
   $('#pdrop').onclick = () => { slides = []; for (const k of Object.keys(images)) if (/^s\d+_/.test(k)) delete images[k]; pinfo(); $('#preview').innerHTML = ''; };
+  const qsum = () => { $('#qtoggle').textContent = `✏️ Sửa từng câu hỏi và đáp án (${quiz.length} câu)`; };
+  const qopen = () => { quizEditor($('#qedit'), () => quiz, () => { qsum(); info(); }); };
+  $('#qtoggle').onclick = () => { const b = $('#qedit'); b.classList.toggle('hide'); if (!b.classList.contains('hide')) qopen(); };
+  qsum();
   info();
   $('#whole').onchange = guard(async e => {
     const f = e.target.files[0]; if (!f) return;
-    ({ html, quiz, points, errors } = await readLessonFile(f, images));
+    ({ html, quiz, points, errors } = await readLessonFile(f, images)); qsum(); if (!$('#qedit').classList.contains('hide')) qopen();
     if (!$('#title').value) $('#title').value = f.name.replace(/\.docx$/i, '');
     e.target.value = ''; info(); $('#prev').click();
   });
@@ -465,7 +506,11 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     if (bad.length) alert('Đường link phải bắt đầu bằng https:// — ' + bad.join(', '));
     $('#preview').innerHTML = lessonView(l) + (l.quiz?.length ? '<h3>Phần luyện tập (học sinh chỉ thấy đáp án sau khi nộp)</h3>' + quizView(l.quiz, images) : ''); initDeck($('#preview')); mathify($('#preview'));
   };
-  $('#save').onclick = guard(async () => { await call('saveLesson', { lesson: read() }); await lessons(); });
+  $('#save').onclick = guard(async () => {
+    const r = await call('saveLesson', { lesson: read() });
+    if (r.regraded) alert(`Đã lưu và cập nhật đáp án.\nChấm lại ${r.regraded.total} lần làm bài của học sinh: ${r.regraded.changed} lần đổi điểm.` + (r.regraded.noAnswers ? `\n${r.regraded.noAnswers} lần làm cũ (trước khi có chức năng này) không lưu bài làm nên giữ nguyên điểm.` : ''));
+    await lessons();
+  });
 }
 
 const when = t => new Date(t).toLocaleString('vi');

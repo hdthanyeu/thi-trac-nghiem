@@ -129,6 +129,30 @@ function unseal(t) {
   return o;
 }
 
+// Chấm lại các lần luyện tập đã ghi theo câu hỏi, đáp án hiện tại (ghép theo mã câu; câu đã xoá thì bỏ qua)
+async function regrade(id, quiz, points) {
+  const all = await allH('try:' + id), byId = new Map(quiz.map((q, i) => [q.id, i]));
+  let total = 0, changed = 0, noAnswers = 0;
+  for (const [k, list] of Object.entries(all)) {
+    let dirty = false;
+    for (const a of list) {
+      if (!a.it) { noAnswers++; continue; }
+      const layout = [], answers = [];
+      for (const x of a.it) {
+        const qi = byId.get(x.id); if (qi == null) continue;
+        const q = quiz[qi], n = q.type === 'mc' ? q.opts.length : q.type === 'tf' ? q.items.length : 0, same = x.o.length === n;
+        layout.push({ qi, order: same ? x.o : [...Array(n).keys()] }); answers.push(same ? x.a : null);
+      }
+      if (!layout.length) continue;
+      total++;
+      const s = grade({ questions: quiz, points }, layout, answers).score;
+      if (s !== a.score) { a.score = s; dirty = true; changed++; }
+    }
+    if (dirty) await setH('try:' + id, k, list);
+  }
+  return { total, changed, noAnswers };
+}
+
 async function lessonData(id) {
   const meta = await cached('lm:' + id, () => getH('lessons', String(id)));
   need(meta && meta.published, 'Tài liệu không còn được mở.', 404);
@@ -199,19 +223,22 @@ const student = {
     await track(t.who, 'luyen');
     const layout = makeLayout({ questions: l.quiz, shuffleQ: l.shuffle, shuffleA: l.shuffle });
     return { questions: publicQuestions({ questions: l.quiz }, layout), images: l.images,
-      sheet: seal({ id: l.id, layout, at: l.updatedAt, who: t.who, iat: Date.now(), nonce: randomUUID(), until: Date.now() + 12 * 3600000 }) };
+      sheet: seal({ id: l.id, layout, ids: layout.map(x => l.quiz[x.qi].id), at: l.updatedAt, who: t.who, iat: Date.now(), nonce: randomUUID(), until: Date.now() + 12 * 3600000 }) };
   },
 
   async answer({ sheet, answers }) {
     const t = unseal(sheet), l = await lessonData(t.id);
-    need(l.updatedAt === t.at, 'Giáo viên vừa sửa bài. Em bấm làm lại.');
+    // Giáo viên chỉ sửa chữ hoặc đáp án thì em vẫn nộp được; thêm, bớt, đổi dạng câu thì phải làm lại
+    const stable = t.ids && t.layout.every((x, j) => { const q = l.quiz[x.qi]; return q && q.id === t.ids[j] && x.order.length === (q.type === 'mc' ? q.opts.length : q.type === 'tf' ? q.items.length : 0); });
+    need(stable || l.updatedAt === t.at, 'Giáo viên vừa sửa bài. Em bấm làm lại.');
     const quiz = { questions: l.quiz, points: l.points };
     const { score } = grade(quiz, t.layout, answers);
     // Ghi lại từng lần làm (lần 1, lần 2…) để thống kê; bấm nộp hai lần cùng một phiếu chỉ tính một lần
     if (t.who) {
       const old = await getH('try:' + l.id, t.who.sKey) || [];
       if (!old.some(x => x.n === t.nonce)) {
-        old.push({ n: t.nonce, score, at: Date.now(), took: Math.round(Math.min(Math.max(0, (Date.now() - t.iat) / 1000), 3600)) });
+        const clean = v => Number.isInteger(v) ? v : typeof v === 'string' ? v.slice(0, 60) : Array.isArray(v) ? v.slice(0, 8).map(Boolean) : null;
+        old.push({ n: t.nonce, score, at: Date.now(), it: t.layout.map((x, j) => ({ id: l.quiz[x.qi]?.id, o: x.order, a: clean(answers?.[j]) })), took: Math.round(Math.min(Math.max(0, (Date.now() - t.iat) / 1000), 3600)) });
         await setH('try:' + l.id, t.who.sKey, old.slice(-30));
       }
     }
@@ -357,6 +384,16 @@ const admin = {
     const quiz = Array.isArray(l.quiz) ? l.quiz : [];
     quiz.forEach((q, i) => need(validQuestion(q), 'Câu luyện tập ' + (i + 1) + ' chưa hợp lệ.'));
     const p = (v, d) => Number(v) > 0 ? Number(v) : d;
+    // Mỗi câu có mã riêng để chấm lại bài đã làm khi giáo viên sửa; tải lại cả tệp thì câu cùng vị trí, cùng dạng giữ mã cũ
+    const old = l.id ? await getH('lessons', String(l.id)) : null;
+    const oldBody = old ? JSON.parse(await redis('GET', 'lesson:' + old.id) || '{}') : {};
+    const used = new Set();
+    quiz.forEach((q, i) => {
+      let id = String(q.id || '').slice(0, 12);
+      if (!id && oldBody.quiz?.[i]?.type === q.type) id = oldBody.quiz[i].id || '';
+      if (!id || used.has(id)) id = randomUUID().slice(0, 8);
+      used.add(id); q.id = id;
+    });
     // Bài giảng PowerPoint: mỗi slide gồm tiêu đề và nội dung chữ (hình nằm trong images)
     const embed = /^https:\/\/[^\s"'<>]{4,900}$/.test(String(l.embed || '').trim()) ? String(l.embed).trim() : '';
     const slides = (Array.isArray(l.slides) ? l.slides : []).slice(0, 120).map(s => ({ title: String(s?.title || '').slice(0, 200), body: String(s?.body || '').slice(0, 6000) }));
@@ -364,13 +401,16 @@ const admin = {
       videos: (l.videos || []).map(v => String(v).trim()).filter(v => /^https:\/\//.test(v)).slice(0, 30),
       quiz, shuffle: l.shuffle !== false, points: { mc: p(l.points?.mc, .25), tf: p(l.points?.tf, 1), sa: p(l.points?.sa, .25) } });
     need(body.length <= 900000, 'Tài liệu quá nặng. Hãy bớt ảnh hoặc tách thành nhiều bài.');
-    const old = l.id ? await getH('lessons', String(l.id)) : null;
     const meta = { id: old?.id || randomUUID().slice(0, 8), createdAt: old?.createdAt || Date.now(), title: String(l.title).trim().slice(0, 150),
       subject: String(l.subject || '').slice(0, 50), ...groupOf(l), classes: (l.classes || []).map(String), published: !!l.published,
       topic: l.topic === 'ai' ? 'ai' : '', slideCount: slides.length, deck: !!embed, count: quiz.length, readMinutes: Math.min(Math.max(Number(l.readMinutes) || 0, 0), 180), updatedAt: Date.now() };
     await redis('SET', 'lesson:' + meta.id, body);
     await setH('lessons', meta.id, meta);
-    return { id: meta.id };
+    // Sửa câu hỏi hoặc đáp án: chấm lại luôn các bài học sinh đã làm
+    let regraded = null;
+    const pts = JSON.parse(body).points;
+    if (old && (JSON.stringify(oldBody.quiz || []) !== JSON.stringify(quiz) || JSON.stringify(oldBody.points) !== JSON.stringify(pts))) regraded = await regrade(meta.id, quiz, pts);
+    return { id: meta.id, regraded };
   },
   async deleteLesson({ id }) { await redis('HDEL', 'lessons', String(id)); await redis('DEL', 'lesson:' + id, 'read:' + id, 'try:' + id); return {}; },
   async overview() {

@@ -240,3 +240,7 @@ button.green{background:linear-gradient(90deg,#059669,#10b981)}
 .deck:fullscreen .eframe{flex:1;aspect-ratio:auto}
 .btnlink{display:inline-block;padding:11px 18px;border-radius:10px;background:#e2e8f0;color:#0f172a;font-weight:700;text-decoration:none}
 details{margin-top:10px}summary{cursor:pointer;color:#475569}
+
+.qe .qh{display:flex;gap:10px;align-items:center}.qe .qh .red{margin-left:auto}
+.qe textarea{min-height:60px}.qo{display:flex;gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap}.qo input[type=text],.qo input:not([type]){flex:1;min-width:160px}
+.qo .rad{display:flex;align-items:center;gap:4px;white-space:nowrap;margin:0}.qo select{width:auto}
