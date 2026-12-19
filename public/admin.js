@@ -84,7 +84,7 @@ async function shrink(src, width = 700, quality = .75) {
 }
 
 // Đọc tệp PowerPoint (.pptx): lấy chữ và hình ảnh của từng slide theo đúng thứ tự
-const loadScript = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Không tải được thư viện đọc PowerPoint. Kiểm tra kết nối mạng.')); document.head.append(s); });
+const loadScript = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Không tải được thư viện đọc tệp. Kiểm tra kết nối mạng.')); document.head.append(s); });
 async function readPptx(file, images) {
   if (!window.JSZip) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
   const zip = await JSZip.loadAsync(await file.arrayBuffer());

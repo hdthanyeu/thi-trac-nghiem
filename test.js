@@ -394,3 +394,40 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   mock.close();
   console.log('KIỂM TRA ĐỀ LẬP TRÌNH ĐẠT');
 }
+
+// ---- Nhập xuất qua tệp và qua bàn phím ----
+{
+  const { startMock } = await import('./tools/mockjudge.js');
+  const { runOne, gradeProblem } = await import('./lib/judge.js');
+  const mock = await startMock(); const cfg = { url: mock.url, key: '' };
+  const io = { in: 'COIN.INP', out: 'COIN.OUT' };
+  const progs = {
+    python: {
+      stdin: 'n=int(input())\nprint(n*2)',
+      stdin_buffer: 'import sys\nn=int(sys.stdin.buffer.readline())\nsys.stdout.write(str(n*2)+"\\n")',
+      file: 'f=open("COIN.INP");n=int(f.readline());g=open("COIN.OUT","w");g.write(str(n*2)+"\\n")',
+      both: 'n=int(open("COIN.INP").read());print("debug");open("COIN.OUT","w").write(str(n*2)+"\\n")'
+    },
+    cpp: {
+      stdin: '#include <bits/stdc++.h>\nusing namespace std;\nint main(){long long n;cin>>n;cout<<n*2<<"\\n";}',
+      fast: '#include <bits/stdc++.h>\nint main(){std::ios::sync_with_stdio(false);std::cin.tie(0);long long n;std::cin>>n;std::cout<<n*2<<"\\n";}',
+      freopen: '#include <cstdio>\nint main(){freopen("COIN.INP","r",stdin);freopen("COIN.OUT","w",stdout);long long n;scanf("%lld",&n);printf("%lld\\n",n*2);}',
+      stream: '#include <fstream>\nusing namespace std;\nint main(){ifstream f("COIN.INP");ofstream g("COIN.OUT");long long n;f>>n;g<<n*2<<"\\n";}'
+    }
+  };
+  const prob = { tests: [{ in: '21\n', out: '42\n' }, { in: '5\n', out: '10\n' }], timeLimit: 2, fileIn: io.in, fileOut: io.out };
+  for (const [lang, set] of Object.entries(progs)) for (const [name, code] of Object.entries(set)) {
+    const g = await gradeProblem(cfg, prob, lang, code);
+    assert.equal(g.passed, 2, `${lang}/${name} phải đạt 2/2: ${JSON.stringify(g.tests)}`);
+  }
+  // Đề không dùng tệp: không bọc mã, vẫn chấm bình thường
+  const plain = await gradeProblem(cfg, { ...prob, fileIn: '', fileOut: '' }, 'cpp', progs.cpp.stdin);
+  assert.equal(plain.passed, 2);
+  // Lỗi biên dịch vẫn báo đúng dòng của học sinh, lỗi chạy Python hiện đúng dòng
+  const ce = await runOne(cfg, { lang: 'cpp', code: 'int main(){\n  int x = ;\n}', io });
+  assert.equal(ce.verdict, 'CE'); assert.ok(/main\.cpp:2/.test(ce.compile) || /:2:/.test(ce.compile), 'báo đúng dòng 2: ' + ce.compile.slice(0, 200));
+  const re = await runOne(cfg, { lang: 'python', code: 'print(1)\nx = 1/0', stdin: '', io });
+  assert.equal(re.verdict, 'RE'); assert.ok(/line 2/.test(re.stderr));
+  mock.close();
+  console.log('KIỂM TRA NHẬP XUẤT QUA TỆP ĐẠT');
+}

@@ -409,7 +409,7 @@ const student = {
     need(Date.now() - last.t > 2500, 'Em chạy chậm lại vài giây rồi bấm lại.', 429);
     need(last.n < 300, 'Em đã chạy thử quá nhiều lần. Hãy nộp bài hoặc báo giáo viên.', 429);
     await setH('runat:' + exam.id, att.id, { t: Date.now(), n: last.n + 1 });
-    const r = await judged(cfg => runOne(cfg, { lang, code, stdin, timeLimit: p.timeLimit, memLimit: p.memLimit }));
+    const r = await judged(cfg => runOne(cfg, { lang, code, stdin, timeLimit: p.timeLimit, memLimit: p.memLimit, io: p.fileIn && p.fileOut ? { in: p.fileIn, out: p.fileOut } : null }));
     return { verdict: r.verdict, stdout: r.stdout, stderr: r.stderr, compile: r.compile, time: r.time, status: r.status };
   },
 
@@ -449,6 +449,18 @@ async function regradeCode(exam, att, res, rev) {
 
 const clearExam = id => redis('DEL', 'runat:' + id, 'wait:' + id, 'att:' + id, 'res:' + id, 'ans:' + id, 'vio:' + id, 'stu:' + id);
 
+// Tên tệp vào/ra của đề (ví dụ COIN.INP, COIN.OUT): giáo viên điền, hoặc tự nhận từ đề bài
+function fileNames(p) {
+  const ok = n => /^[\w.-]{1,40}$/.test(n || '') ? n : '';
+  let fi = ok(String(p.fileIn || '').trim()), fo = ok(String(p.fileOut || '').trim());
+  if (!fi && !fo && !p.noFiles) {
+    const t = String(p.statement || '');
+    fi = (/\b([\w-]+\.(?:INP|IN|INPUT))\b/i.exec(t) || [])[1] || '';
+    fo = (/\b([\w-]+\.(?:OUT|OUTPUT|ANS))\b/i.exec(t) || [])[1] || '';
+  }
+  return fi && fo ? { fileIn: fi, fileOut: fo } : { fileIn: '', fileOut: '' };
+}
+
 async function saveCodeExam(e) {
   need(String(e.title || '').trim(), 'Đề chưa có tên.');
   need(Array.isArray(e.problems) && e.problems.length && e.problems.length <= 10, 'Đề cần từ 1 đến 10 bài lập trình.');
@@ -466,6 +478,7 @@ async function saveCodeExam(e) {
     const langs = ['python', 'cpp'].filter(l => (p.langs || []).includes(l));
     return { id, title: String(p.title).trim().slice(0, 150), statement: String(p.statement).slice(0, 20000), langs: langs.length ? langs : ['python', 'cpp'],
       samples: (Array.isArray(p.samples) ? p.samples : []).slice(0, 5).map(x => ({ in: String(x.in ?? '').slice(0, 2000), out: String(x.out ?? '').slice(0, 2000) })),
+      ...fileNames(p),
       timeLimit: num(p.timeLimit, 2, .1, 10), memLimit: num(p.memLimit, 256, 16, 512), points: num(p.points, 1, 0, 100) || 1, cmp: p.cmp === 'tokens' ? 'tokens' : 'lines' };
   });
   need(bytes < 700000, 'Bộ test quá lớn (tổng hơn 700 KB). Hãy bớt dữ liệu hoặc số test.');

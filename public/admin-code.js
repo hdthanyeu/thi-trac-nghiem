@@ -30,6 +30,106 @@ async function readTestFiles(fileList) {
   return pairTests(out);
 }
 
+// ---- Nhập đề bài từ Word (.docx, .doc) hoặc PDF ----
+const tidy = t => t.replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+
+async function pdfText(file) {
+  const V = '3.11.174', base = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${V}/`;
+  if (!window.pdfjsLib) await loadScript(base + 'pdf.min.js');
+  // Trình duyệt không cho tạo luồng chạy nền từ địa chỉ khác nguồn, nên tải thư viện về rồi chạy từ bộ nhớ
+  if (!pdfjsLib.GlobalWorkerOptions.workerSrc) pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([await (await fetch(base + 'pdf.worker.min.js')).text()], { type: 'text/javascript' }));
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const pages = [];
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const items = (await (await pdf.getPage(n)).getTextContent()).items.filter(it => it.str !== '' || it.hasEOL);
+    // Gom theo dòng (cùng độ cao), sắp từ trái sang phải rồi nối: dấu thanh, dấu mũ tiếng Việt thường là mục chữ riêng
+    const rows = [];
+    for (const it of items) {
+      const y = it.transform[5], r = rows.find(r => Math.abs(r.y - y) <= Math.max(2, (it.height || 10) * .35));
+      if (r) r.items.push(it); else rows.push({ y, items: [it] });
+    }
+    rows.sort((a, b) => b.y - a.y);
+    pages.push(rows.map(r => {
+      r.items.sort((a, b) => a.transform[4] - b.transform[4]);
+      let line = '', endX = null;
+      for (const it of r.items) {
+        const x = it.transform[4], h = it.height || 10;
+        if (endX !== null && x - endX > h * .25 && !/^\s/.test(it.str) && !/\s$/.test(line)) line += ' ';
+        line += it.str; endX = Math.max(endX ?? 0, x + it.width);
+      }
+      return line;
+    }).join('\n'));
+  }
+  return tidy(pages.join('\n\n'));
+}
+
+// Tệp .doc (Word 97-2003): đọc đúng cấu trúc tệp để lấy chữ của văn bản chính
+function docText(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf);
+  if (dv.getUint32(0, true) !== 0xE011CFD0) throw new Error('not cfb');
+  const ss = 1 << dv.getUint16(0x1E, true), mss = 1 << dv.getUint16(0x20, true), cutoff = dv.getUint32(0x38, true);
+  const sec = n => u8.subarray((n + 1) * ss, (n + 2) * ss);
+  const fatSecs = [];
+  for (let i = 0; i < 109; i++) { const v = dv.getInt32(0x4C + i * 4, true); if (v >= 0) fatSecs.push(v); }
+  let dif = dv.getInt32(0x44, true);
+  while (dif >= 0 && fatSecs.length < 5000) { const d = new DataView(buf, (dif + 1) * ss, ss); for (let i = 0; i < ss / 4 - 1; i++) { const v = d.getInt32(i * 4, true); if (v >= 0) fatSecs.push(v); } dif = d.getInt32(ss - 4, true); }
+  const fat = []; for (const f of fatSecs) { const d = new DataView(buf, (f + 1) * ss, ss); for (let i = 0; i < ss / 4; i++) fat.push(d.getInt32(i * 4, true)); }
+  const chain = (start, table) => { const out = []; for (let n = start, g = 0; n >= 0 && g < 100000; n = table[n], g++) out.push(n); return out; };
+  const readBig = (start, size) => { const out = new Uint8Array(size); let o = 0; for (const n of chain(start, fat)) { const c = sec(n); out.set(c.subarray(0, Math.min(ss, size - o)), o); o += ss; if (o >= size) break; } return out; };
+  const dirBytes = readBig(dv.getInt32(0x30, true), chain(dv.getInt32(0x30, true), fat).length * ss);
+  const dirs = [];
+  for (let o = 0; o + 128 <= dirBytes.length; o += 128) {
+    const d = new DataView(dirBytes.buffer, dirBytes.byteOffset + o, 128), len = d.getUint16(0x40, true);
+    let name = ''; for (let i = 0; i < Math.max(0, len / 2 - 1); i++) name += String.fromCharCode(d.getUint16(i * 2, true));
+    dirs.push({ name, type: d.getUint8(0x42), start: d.getInt32(0x74, true), size: d.getUint32(0x78, true) });
+  }
+  const mini = (() => {
+    const root = dirs[0], data = readBig(root.start, root.size);
+    const mf = []; const mfs = chain(dv.getInt32(0x3C, true), fat);
+    for (const f of mfs) { const d = new DataView(buf, (f + 1) * ss, ss); for (let i = 0; i < ss / 4; i++) mf.push(d.getInt32(i * 4, true)); }
+    return { data, mf };
+  })();
+  const stream = name => {
+    const d = dirs.find(x => x.type === 2 && x.name === name); if (!d) throw new Error('no ' + name);
+    if (d.size >= cutoff) return readBig(d.start, d.size);
+    const out = new Uint8Array(d.size); let o = 0;
+    for (const n of chain(d.start, mini.mf)) { out.set(mini.data.subarray(n * mss, n * mss + Math.min(mss, d.size - o)), o); o += mss; if (o >= d.size) break; }
+    return out;
+  };
+  const wd = stream('WordDocument'), w = new DataView(wd.buffer, wd.byteOffset, wd.byteLength);
+  const tbl = stream(w.getUint16(0x0A, true) & 0x200 ? '1Table' : '0Table'), t = new DataView(tbl.buffer, tbl.byteOffset, tbl.byteLength);
+  const ccpText = w.getInt32(0x4C, true), fcClx = w.getUint32(0x1A2, true), lcbClx = w.getUint32(0x1A6, true);
+  let p = fcClx; const end = fcClx + lcbClx;
+  while (p < end && tbl[p] === 1) p += 3 + t.getUint16(p + 1, true);
+  if (tbl[p] !== 2) throw new Error('no pcdt');
+  const lcb = t.getUint32(p + 1, true), plc = p + 5, n = Math.floor((lcb - 4) / 12);
+  const win = new TextDecoder('windows-1252');
+  let text = '';
+  for (let i = 0; i < n && text.length < ccpText; i++) {
+    const cp0 = t.getInt32(plc + i * 4, true), cp1 = t.getInt32(plc + (i + 1) * 4, true), fc = t.getUint32(plc + (n + 1) * 4 + i * 8 + 2, true), len = cp1 - cp0;
+    if (fc & 0x40000000) { const o = (fc & 0x3FFFFFFF) >> 1; text += win.decode(wd.subarray(o, o + len)); }
+    else text += new TextDecoder('utf-16le').decode(wd.subarray(fc, fc + len * 2));
+  }
+  text = text.slice(0, ccpText).replace(/\x13[^\x14\x15]*\x14?/g, '').replace(/\x15/g, '').replace(/[\x07]/g, '\t').replace(/[\x0B\r]/g, '\n').replace(/[\x00-\x08\x0C-\x1F]/g, '');
+  return tidy(text);
+}
+
+async function readStatement(file) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.pdf')) { const t = await pdfText(file); if (t.length < 20) throw new Error('Tệp PDF không có chữ (có thể là ảnh chụp). Hãy dùng tệp Word hoặc PDF có chữ.'); return t; }
+  if (name.endsWith('.docx')) {
+    if (!window.mammoth) throw new Error('Chưa tải được thư viện đọc Word. Kiểm tra mạng rồi thử lại.');
+    return tidy((await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value);
+  }
+  if (name.endsWith('.doc')) {
+    let t = '';
+    try { t = docText(await file.arrayBuffer()); } catch {}
+    if (t.length < 20) throw new Error('Không đọc được tệp .doc này. Em hãy mở bằng Word, chọn Lưu thành (Save As) định dạng .docx rồi nạp lại.');
+    return t;
+  }
+  throw new Error('Chỉ nhận tệp .docx, .doc hoặc .pdf.');
+}
+
 function editCode(e) {
   clearInterval(poll);
   const x = e || { kind: 'code', duration: 45, classes: [], monitor: true, lobby: true, maxViolations: 2, problems: [] };
@@ -62,6 +162,7 @@ function editCode(e) {
       p.title = c.querySelector('.pt').value; p.statement = c.querySelector('.ps').value;
       p.timeLimit = c.querySelector('.ptl').value; p.memLimit = c.querySelector('.pml').value; p.points = c.querySelector('.ppt').value;
       p.cmp = c.querySelector('.pcmp').value;
+      p.fileIn = c.querySelector('.pfi').value.trim(); p.fileOut = c.querySelector('.pfo').value.trim();
       p.langs = [...c.querySelectorAll('.plang:checked')].map(l => l.value);
       p.samples = [...c.querySelectorAll('.sam')].map(s => ({ in: s.querySelector('.si').value, out: s.querySelector('.so').value })).filter(s => s.in || s.out);
       p.tests = [...c.querySelectorAll('.tst')].map(t => ({ in: t.querySelector('.ti').value, out: t.querySelector('.to').value, w: t.querySelector('.tw').value }));
@@ -74,6 +175,18 @@ function editCode(e) {
     app.querySelectorAll('[data-addt]').forEach(b => b.onclick = () => { grab(); problems[+b.dataset.addt].tests.push({ in: '', out: '', w: 1 }); draw(); });
     app.querySelectorAll('[data-addsam]').forEach(b => b.onclick = () => { grab(); problems[+b.dataset.addsam].samples.push({ in: '', out: '' }); draw(); });
     app.querySelectorAll('[data-delt]').forEach(b => b.onclick = () => { grab(); const [i, k] = b.dataset.delt.split('.').map(Number); problems[i].tests.splice(k, 1); draw(); });
+    app.querySelectorAll('.sfile').forEach(inp => inp.onchange = guard(async () => {
+      const f = inp.files[0]; if (!f) return;
+      grab(); const i = +inp.dataset.i, p = problems[i];
+      const text = await readStatement(f);
+      if (p.statement && p.statement.trim() && !confirm('Đề bài đang có nội dung. Thay bằng nội dung từ tệp?')) return draw();
+      p.statement = text;
+      // Tên bài và tên đề lấy từ dòng đầu của tệp nếu đang để trống
+      const first = text.split('\n').find(l => l.trim());
+      if (!p.title?.trim() && first) p.title = first.trim().slice(0, 100);
+      if (!x.title?.trim() && first) x.title = first.trim().slice(0, 100);
+      draw(); alert(`Đã nhập đề bài (${text.length} ký tự). Thầy/cô xem lại nội dung${/\.doc$/i.test(f.name) ? ', đặc biệt vì tệp .doc cũ có thể lẫn ký tự lạ' : ''}. Hình ảnh trong tệp không được nhập.`);
+    }));
     app.querySelectorAll('.tfile').forEach(inp => inp.onchange = guard(async () => {
       grab(); const i = +inp.dataset.i, got = await readTestFiles(inp.files);
       if (!got.length) return alert('Không ghép được cặp tệp nhập/kết quả. Tên tệp cần dạng 1.in – 1.out, test01.inp – test01.out (hoặc thư mục chứa INPUT.TXT và OUTPUT.TXT).');
@@ -98,16 +211,20 @@ const newProblem = () => ({ title: '', statement: '', langs: ['python', 'cpp'], 
 function problemCard(p, i) {
   return `<section class="card prob" data-i="${i}"><div class="crow"><h3 style="margin:0">Bài ${i + 1}</h3><button class="red" data-delp="${i}">Xoá bài</button></div>
     <label>Tên bài<input class="pt" value="${esc(p.title || '')}"></label>
-    <label>Đề bài (mô tả, khuôn dạng dữ liệu vào/ra, giới hạn)<textarea class="ps" rows="7">${esc(p.statement || '')}</textarea></label>
+    <p><b>Đề bài</b> — gõ trực tiếp hoặc nhập từ tệp máy tính: <input type="file" class="sfile" data-i="${i}" accept=".docx,.doc,.pdf"></p>
+    <label>Nội dung đề bài (mô tả, khuôn dạng dữ liệu vào/ra, giới hạn)<textarea class="ps" rows="9">${esc(p.statement || '')}</textarea></label>
     <div class="grid"><label>Thời gian (giây, Python tự nhân đôi)<input class="ptl" type="number" min="0.1" max="10" step="0.1" value="${p.timeLimit ?? 2}"></label>
       <label>Bộ nhớ (MB)<input class="pml" type="number" min="16" max="512" value="${p.memLimit ?? 256}"></label>
       <label>Điểm của bài (trọng số)<input class="ppt" type="number" min="0" step="0.5" value="${p.points ?? 1}"></label>
       <label>So sánh kết quả<select class="pcmp"><option value="lines" ${p.cmp !== 'tokens' ? 'selected' : ''}>Từng dòng (bỏ qua khoảng trắng cuối dòng)</option><option value="tokens" ${p.cmp === 'tokens' ? 'selected' : ''}>Từng từ (bỏ qua xuống dòng, khoảng trắng)</option></select></label></div>
+    <div class="grid"><label>Tên tệp vào (để trống nếu đọc từ bàn phím, ví dụ COIN.INP)<input class="pfi" value="${esc(p.fileIn || '')}" placeholder="tự nhận từ đề bài"></label>
+      <label>Tên tệp ra (ví dụ COIN.OUT)<input class="pfo" value="${esc(p.fileOut || '')}" placeholder="tự nhận từ đề bài"></label></div>
+    <p class="muted" style="margin:2px 0 8px">Nếu có tên tệp: học sinh viết nhập/xuất qua tệp hay qua bàn phím (cin/cout, input/print) đều được chấm đúng. Để trống cả hai: hệ thống tự tìm tên tệp .INP/.OUT trong đề bài.</p>
     <p>Ngôn ngữ cho phép: ${['python', 'cpp'].map(l => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="plang" value="${l}" ${(p.langs || ['python', 'cpp']).includes(l) ? 'checked' : ''}>${CODE_LANG[l]}</label>`).join('')}</p>
     <h4>Ví dụ hiện cho học sinh</h4>${(p.samples || []).map(s => `<div class="sam crow"><label>Nhập<textarea class="si" rows="3">${esc(s.in)}</textarea></label><label>Kết quả<textarea class="so" rows="3">${esc(s.out)}</textarea></label></div>`).join('')}
     <button class="alt" data-addsam="${i}">+ Thêm ví dụ</button>
     <h4>Bộ test chấm điểm (học sinh không thấy) — ${(p.tests || []).length} test</h4>
-    <p class="muted">Nạp nhanh nhiều test cùng lúc: chọn nhiều tệp (1.in, 1.out, 2.in, 2.out…) hoặc một tệp .zip chứa các cặp tệp đó. Hoặc nhập tay từng test bên dưới.</p>
+    <p class="muted">Nạp test từ tệp .zip: trong zip có một thư mục, thư mục đó chứa các thư mục Test01, Test02… và mỗi thư mục có một tệp nhập (.INP) và một tệp kết quả (.OUT). Cũng nhận nhiều tệp rời (1.in – 1.out, 2.in – 2.out…). Hoặc nhập tay từng test bên dưới.</p>
     <p><input type="file" class="tfile" data-i="${i}" multiple accept=".zip,.in,.inp,.out,.ans,.txt,.input,.output"></p>
     ${(p.tests || []).map((t, k) => `<div class="tst crow"><b>${k + 1}</b><label>Nhập<textarea class="ti" rows="2">${esc(t.in)}</textarea></label><label>Kết quả đúng<textarea class="to" rows="2">${esc(t.out)}</textarea></label>
       <label>Điểm<input class="tw" type="number" min="0" step="0.5" value="${t.w ?? 1}" style="width:70px"></label><button class="red" data-delt="${i}.${k}">✕</button></div>`).join('')}
