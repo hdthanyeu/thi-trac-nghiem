@@ -269,3 +269,8 @@ assert.ok(emd.lesson.embed.startsWith('https://view.officeapps')); assert.equal(
 const bad = await call('saveLesson', { token: t12, lesson: { title: 'AI 3', topic: 'ai', embed: 'javascript:alert(1)', published: true } });
 assert.equal((await call('lesson', { id: bad.id, name: 'Nguyễn Văn An', cls: '12A1' })).lesson.embed, '');
 console.log('KIỂM TRA BÀI GIẢNG NHÚNG ĐẠT');
+
+// Phương án viết "A . nội dung" (có dấu cách trước dấu chấm)
+const sp = parseExam('Câu 1 (Mức độ Nhận biết): Hỏi?\nA . một\n*B . hai\nC . ba\nD . bốn\nGiải thích: vì hai');
+assert.equal(sp.errors.length, 0); assert.equal(sp.questions[0].opts[1], 'hai'); assert.equal(sp.questions[0].ans, 1);
+console.log('KIỂM TRA PHƯƠNG ÁN "A ." ĐẠT');

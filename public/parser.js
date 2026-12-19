@@ -5,7 +5,7 @@
     let cur = null, last = null, skipped = 0, context = ''; // tình huống dẫn trước câu hỏi
     const lines = String(text).normalize('NFC').replace(/\r/g, '')
       // tách các phương án viết trên cùng một dòng
-      .replace(/[ \t]+(?=\*?[B-D][.)][ \t])/g, '\n').split('\n');
+      .replace(/[ \t]+(?=\*?[B-D][ \t]*[.)][ \t])/g, '\n').split('\n');
     const close = () => {
       if (!cur) return;
       const key = (cur.key || '').trim();
@@ -49,8 +49,8 @@
       else if (!cur) { if (context || /^(TÌNH HUỐNG|Tình huống|Đọc (đoạn|thông tin|tình huống))/.test(line)) context += (context ? '\n' : '') + line; }
       else if ((m = /^[\s→➔➜➤►▶▸•·\-–—>]*(?:Giải\s*thích(?:\s*chi\s*tiết)?|Hướng\s*dẫn(?:\s*giải)?|Lời\s*giải)\s*[:.]\s*(.*)$/i.exec(line))) cur.ex = last = { t: m[1] };
       else if ((m = /^Đáp\s*án\s*[:.]\s*(.+)$/i.exec(line))) cur.key = m[1];
-      else if ((m = /^(\*)?\s*([A-D])[.)]\s*(.*)$/.exec(line))) cur.opts.push(last = { t: m[3], mark: !!m[1] });
-      else if ((m = /^(\*)?\s*([a-d])\)\s*(.*)$/.exec(line))) cur.items.push(last = { t: m[3], mark: !!m[1] });
+      else if ((m = /^(\*)?\s*([A-D])[ \t]*[.)]\s*(.*)$/.exec(line))) cur.opts.push(last = { t: m[3], mark: !!m[1] });
+      else if ((m = /^(\*)?\s*([a-d])[ \t]*\)\s*(.*)$/.exec(line))) cur.items.push(last = { t: m[3], mark: !!m[1] });
       else if (last) last.t += (last.t ? '\n' : '') + (last.t ? raw : line);
       else cur.q += cur.q ? '\n' + raw : line;
     }
