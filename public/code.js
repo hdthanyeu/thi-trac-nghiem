@@ -19,23 +19,107 @@ const HINT = {
   append extend insert remove pop clear index count sort reverse copy keys values items get update setdefault add discard union intersection difference split join strip lstrip rstrip replace upper lower title startswith endswith find rfind isdigit isalpha isalnum format read readline readlines write writelines close splitlines
   sys stdin stdout readline math sqrt floor ceil gcd lcm factorial pi inf log log2 log10 sin cos tan fabs comb perm isqrt collections deque Counter defaultdict OrderedDict heapq heappush heappop heapify bisect bisect_left bisect_right itertools permutations combinations product accumulate functools reduce lru_cache random randint choice shuffle sample`)
 };
+// Mẫu lệnh (code block): $1, $2… là các vị trí con trỏ, bấm Tab để nhảy sang vị trí kế; $0 là vị trí cuối
 const SNIP = {
-  cpp: { for: 'for (int i = 0; i < n; i++) {\n    \n}', while: 'while () {\n    \n}', if: 'if () {\n    \n}', main: 'int main() {\n    \n    return 0;\n}', '#include': '#include <>', freopen: 'freopen("INPUT.INP", "r", stdin);\nfreopen("OUTPUT.OUT", "w", stdout);' },
-  python: { for: 'for i in range(n):\n    ', while: 'while :\n    ', if: 'if :\n    ', def: 'def ():\n    ', main: 'def main():\n    \n\nmain()' }
+  cpp: {
+    '#include': ['#include <$1>$0', 'thêm thư viện'],
+    template: ['#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    $1\n    return 0;\n}\n$0', 'khung chương trình'],
+    main: ['int main() {\n    $1\n    return 0;\n}$0', 'hàm main'],
+    fast: ['ios::sync_with_stdio(false);\ncin.tie(nullptr);\n$0', 'nhập xuất nhanh'],
+    freopen: ['freopen("$1.INP", "r", stdin);\nfreopen("$1.OUT", "w", stdout);\n$0', 'vào/ra qua tệp'],
+    for: ['for (int i = 0; i < $1; i++) {\n    $2\n}$0', 'vòng for'],
+    fori: ['for (int i = 1; i <= $1; i++) {\n    $2\n}$0', 'vòng for 1..n'],
+    forr: ['for (int i = $1 - 1; i >= 0; i--) {\n    $2\n}$0', 'vòng for lùi'],
+    foreach: ['for (auto &x : $1) {\n    $2\n}$0', 'duyệt phần tử'],
+    while: ['while ($1) {\n    $2\n}$0', 'vòng while'],
+    if: ['if ($1) {\n    $2\n}$0', 'câu lệnh if'],
+    ifelse: ['if ($1) {\n    $2\n} else {\n    $3\n}$0', 'if … else'],
+    else: ['else {\n    $1\n}$0', 'nhánh else'],
+    switch: ['switch ($1) {\n    case $2:\n        $3\n        break;\n    default:\n        break;\n}$0', 'switch … case'],
+    func: ['$1 $2($3) {\n    $4\n}$0', 'hàm'],
+    struct: ['struct $1 {\n    $2\n};$0', 'kiểu struct'],
+    class: ['class $1 {\npublic:\n    $2\n};$0', 'lớp'],
+    vector: ['vector<$1> $2($3);$0', 'khai báo vector'],
+    testcase: ['int t;\ncin >> t;\nwhile (t--) {\n    $1\n}$0', 'nhiều bộ test'],
+    readn: ['int n;\ncin >> n;\nvector<int> a(n);\nfor (int &x : a) cin >> x;\n$0', 'đọc n và mảng'],
+    sort: ['sort($1.begin(), $1.end());$0', 'sắp xếp'],
+    cout: ['cout << $1 << "\\n";$0', 'in ra'],
+    cin: ['cin >> $1;$0', 'đọc vào'],
+    printf: ['printf("$1\\n"$2);$0', 'printf'],
+    lambda: ['auto $1 = [&]($2) {\n    $3\n};$0', 'hàm lambda'],
+    try: ['try {\n    $1\n} catch (...) {\n    $2\n}$0', 'try … catch'],
+    define: ['#define $1 $2$0', 'macro'],
+    typedef: ['typedef long long ll;$0', 'll = long long']
+  },
+  python: {
+    template: ['import sys\ninput = sys.stdin.readline\n\ndef main():\n    $1\n\nmain()\n$0', 'khung chương trình'],
+    main: ['def main():\n    $1\n\nif __name__ == "__main__":\n    main()$0', 'hàm main'],
+    fast: ['import sys\ninput = sys.stdin.readline\n$0', 'nhập nhanh'],
+    for: ['for i in range($1):\n    $2$0', 'vòng for'],
+    fori: ['for i in range(1, $1 + 1):\n    $2$0', 'vòng for 1..n'],
+    forr: ['for i in range($1 - 1, -1, -1):\n    $2$0', 'vòng for lùi'],
+    foreach: ['for x in $1:\n    $2$0', 'duyệt phần tử'],
+    while: ['while $1:\n    $2$0', 'vòng while'],
+    if: ['if $1:\n    $2$0', 'câu lệnh if'],
+    ifelse: ['if $1:\n    $2\nelse:\n    $3$0', 'if … else'],
+    elif: ['elif $1:\n    $2$0', 'nhánh elif'],
+    else: ['else:\n    $1$0', 'nhánh else'],
+    def: ['def $1($2):\n    $3$0', 'hàm'],
+    class: ['class $1:\n    def __init__(self$2):\n        $3$0', 'lớp'],
+    readn: ['n = int(input())\na = list(map(int, input().split()))\n$0', 'đọc n và mảng'],
+    readints: ['$1 = list(map(int, input().split()))$0', 'đọc nhiều số'],
+    testcase: ['t = int(input())\nfor _ in range(t):\n    $1$0', 'nhiều bộ test'],
+    try: ['try:\n    $1\nexcept $2:\n    $3$0', 'try … except'],
+    with: ['with open("$1", "r") as f:\n    $2$0', 'đọc/ghi tệp'],
+    lambda: ['lambda $1: $2$0', 'hàm lambda'],
+    print: ['print($1)$0', 'in ra']
+  }
 };
+const HEADERS = W('bits/stdc++.h iostream cstdio cstdlib cstring cmath algorithm vector string map set unordered_map unordered_set queue stack deque list bitset numeric fstream sstream iomanip climits cctype ctime cassert functional utility tuple array random chrono');
+
+// Chèn mẫu lệnh, giữ thụt dòng hiện tại; Tab nhảy qua các vị trí $1, $2…
+function expandSnippet(c, tpl, from, to) {
+  c.state.snip?.marks.forEach(m => m.clear()); c.state.snip = null;
+  const ind = /^\s*/.exec(c.getLine(from.line))[0], stops = []; let text = '';
+  for (let i = 0; i < tpl.length; i++) {
+    const ch = tpl[i];
+    if (ch === '$' && /\d/.test(tpl[i + 1] || '')) { stops.push({ n: +tpl[i + 1], at: text.length }); i++; }
+    else text += ch === '\n' ? '\n' + ind : ch;
+  }
+  const base = c.indexFromPos(from);
+  c.replaceRange(text, from, to);
+  const order = stops.sort((x, y) => (x.n || 99) - (y.n || 99)), seen = new Set(), marks = [];
+  order.forEach(st => { if (seen.has(st.n)) return; seen.add(st.n); marks.push(c.setBookmark(c.posFromIndex(base + st.at))); });
+  if (!marks.length) { c.setCursor(c.posFromIndex(base + text.length)); return; }
+  const first = marks.shift().find(); c.setCursor(first);
+  if (marks.length) c.state.snip = { marks };
+}
+function snipNext(c) {
+  const sn = c.state.snip; if (!sn) return false;
+  while (sn.marks.length) { const m = sn.marks.shift(), p = m.find(); m.clear(); if (p) { c.setCursor(p); if (!sn.marks.length) c.state.snip = null; return true; } }
+  c.state.snip = null; return false;
+}
 function hintFn(lang) {
   return cm => {
-    const cur = cm.getCursor(), line = cm.getLine(cur.line), end = cur.ch; let st = end;
-    while (st > 0 && /[\w#]/.test(line[st - 1])) st--;
+    const cur = cm.getCursor(), line = cm.getLine(cur.line), end = cur.ch;
+    const pre = line.slice(0, end), inc = /^\s*#\s*include\s*[<"]([\w\/+.]*)$/.exec(pre);
+    if (inc) { // gợi ý tên thư viện
+      const w = inc[1], st = end - w.length, close = line[end] === '>' || line[end] === '"' ? '' : (pre.includes('"') ? '"' : '>');
+      const list = HEADERS.filter(h => h.startsWith(w) && h !== w).map(h => ({ text: h + close, displayText: h, className: 'hint-k' }));
+      return list.length ? { list, from: { line: cur.line, ch: st }, to: { line: cur.line, ch: end }, completeSingle: false } : null;
+    }
+    let st = end; while (st > 0 && /[\w#]/.test(line[st - 1])) st--;
     const word = line.slice(st, end); if (!word) return null;
     const lw = word.toLowerCase(), set = new Map();
-    const inc = /^\s*#\s*include\s*[<"]\w*$/.test(line.slice(0, end));
-    const add = (w, kind) => { if (w !== word && w.toLowerCase().startsWith(lw) && !set.has(w)) set.set(w, kind); };
+    const add = (w, kind) => { if ((w !== word || kind === 's') && w.toLowerCase().startsWith(lw) && !set.has(w)) set.set(w, kind); };
+    const sn = SNIP[lang] || {};
+    Object.keys(sn).forEach(w => add(w, 's'));
     (HINT[lang] || []).forEach(w => add(w, 'k'));
     (cm.getValue().match(/[A-Za-z_]\w{2,}/g) || []).forEach(w => add(w, 'v'));
-    const list = [...set].sort((a, b) => (a[1] === b[1] ? a[0].length - b[0].length : a[1] === 'k' ? -1 : 1)).slice(0, 30).map(([w, k]) => {
-      const sn = SNIP[lang]?.[w];
-      return { text: inc ? w : (sn || w), displayText: (sn ? w + '  ⟨mẫu⟩' : w), className: 'hint-' + k, render: el => { el.textContent = sn ? w + '  ⟨mẫu lệnh⟩' : w; }, hint: sn ? (c, d) => { const t = d.text; c.replaceRange(t, { line: cur.line, ch: st }, { line: cur.line, ch: end }); const i = t.indexOf('()') >= 0 ? t.indexOf('()') + 1 : t.indexOf('\n    \n') >= 0 ? t.indexOf('\n    \n') + 5 : -1; if (i >= 0) { const base = c.indexFromPos({ line: cur.line, ch: st }); c.setCursor(c.posFromIndex(base + i)); } } : undefined };
+    const rank = { s: 0, k: 1, v: 2 };
+    const list = [...set].sort((a, b) => rank[a[1]] - rank[b[1]] || a[0].length - b[0].length || a[0].localeCompare(b[0])).slice(0, 30).map(([w, k]) => {
+      if (k === 's') { const [tpl, note] = sn[w]; return { text: w, className: 'hint-s', render: el => { el.innerHTML = `<b>${w}</b> <span class="hn">⟨${note}⟩</span>`; }, hint: (c, data) => { expandSnippet(c, tpl, data.from, data.to); if (w === '#include') setTimeout(() => c.showHint({ hint: hintFn(lang), completeSingle: false }), 0); } }; }
+      return { text: w, className: 'hint-' + k };
     });
     return list.length ? { list, from: { line: cur.line, ch: st }, to: { line: cur.line, ch: end }, completeSingle: false } : null;
   };
@@ -100,14 +184,14 @@ function codeUI() {
   const makeCM = (a, p) => {
     if (cm) { cm.toTextArea(); cm = null; }
     if (!window.CodeMirror) { $('#src').value = a.code; return; }
-    cm = CodeMirror.fromTextArea($('#src'), { mode: modeOf(a.lang), theme: 'darcula', lineNumbers: true, indentUnit: 4, tabSize: 4, indentWithTabs: false, smartIndent: true, matchBrackets: true, autoCloseBrackets: true, styleActiveLine: true, lineWrapping: false,
-      extraKeys: { Tab: c => { if (c.somethingSelected()) c.indentSelection('add'); else c.replaceSelection('    ', 'end'); }, 'Shift-Tab': c => c.indentSelection('subtract'), 'Ctrl-Space': c => c.showHint({ hint: hintFn(entry(cur).lang) }), 'Ctrl-/': c => { const f = c.getCursor('from'), t = c.getCursor('to'), cm_ = entry(cur).lang === 'cpp' ? '//' : '#'; for (let l = f.line; l <= t.line; l++) { const x = c.getLine(l); c.replaceRange(x.trimStart().startsWith(cm_) ? x.replace(cm_ + ' ', '').replace(cm_, '') : cm_ + ' ' + x, { line: l, ch: 0 }, { line: l, ch: x.length }); } } } });
+    cm = CodeMirror.fromTextArea($('#src'), { mode: modeOf(a.lang), theme: 'darcula', lineNumbers: true, indentUnit: 4, tabSize: 4, indentWithTabs: false, smartIndent: true, matchBrackets: true, autoCloseBrackets: { pairs: '()[]{}\'\'""', explode: '[]{}' }, styleActiveLine: true, lineWrapping: false,
+      extraKeys: { Tab: c => { if (c.somethingSelected()) c.indentSelection('add'); else if (!snipNext(c)) c.replaceSelection('    ', 'end'); }, Esc: c => { c.state.snip?.marks.forEach(m => m.clear()); c.state.snip = null; return CodeMirror.Pass; }, 'Shift-Tab': c => c.indentSelection('subtract'), 'Ctrl-Space': c => c.showHint({ hint: hintFn(entry(cur).lang) }), 'Ctrl-/': c => { const f = c.getCursor('from'), t = c.getCursor('to'), cm_ = entry(cur).lang === 'cpp' ? '//' : '#'; for (let l = f.line; l <= t.line; l++) { const x = c.getLine(l); c.replaceRange(x.trimStart().startsWith(cm_) ? x.replace(cm_ + ' ', '').replace(cm_, '') : cm_ + ' ' + x, { line: l, ch: 0 }, { line: l, ch: x.length }); } } } });
     cm.setValue(a.code);
     cm.on('change', (c, ch) => {
       const code = c.getValue(); entry(cur).code = code; saveLocal();
-      if (ch.origin === '+input' && ch.text.length === 1 && /^[\w#]$/.test(ch.text[0])) {
-        const ln = c.getLine(c.getCursor().line).slice(0, c.getCursor().ch), m = /[\w#]+$/.exec(ln);
-        if (m && m[0].length >= 2 && !c.state.completionActive) c.showHint({ hint: hintFn(entry(cur).lang), completeSingle: false });
+      if (ch.origin === '+input' && ch.text.length === 1 && /^[\w#<"]$/.test(ch.text[0])) {
+        const ln = c.getLine(c.getCursor().line).slice(0, c.getCursor().ch), m = /[\w#]+$/.exec(ln) || /^\s*#\s*include\s*[<"]$/.exec(ln);
+        if (m && (m[0].length >= 2 || /include/.test(ln)) && !c.state.completionActive) c.showHint({ hint: hintFn(entry(cur).lang), completeSingle: false });
       }
     });
     applyFs();
