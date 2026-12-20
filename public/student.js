@@ -349,7 +349,7 @@ function stopStream() { stream?.getTracks().forEach(t => { t.onended = null; t.s
 function cleanup() { clearInterval(timer); clearInterval(saver); clearInterval(shooter); $('#timer').textContent = ''; }
 
 function showResult(r) {
-  cleanup(); stopStream(); $('#warn')?.remove(); document.body.classList.remove('home'); if (document.fullscreenElement) document.exitFullscreen();
+  $('#title').textContent = 'Kết quả làm bài'; cleanup(); stopStream(); $('#warn')?.remove(); document.body.classList.remove('home'); if (document.fullscreenElement) document.exitFullscreen();
   const saved = ids();
   if (r.kind === 'code') {
     app.innerHTML = codeResult(r); api('gradeBg', saved).catch(() => {}); codeAfterUI(); // chấm ngầm

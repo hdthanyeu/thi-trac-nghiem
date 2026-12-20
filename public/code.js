@@ -47,7 +47,7 @@ function hintFn(lang) {
 }
 
 function codeUI() {
-  const redo = !!S.redo, done = new Set(redo ? [] : S.submitted || []); let cur = 0, busy = false, view = 'split', fs = +store.get('cfs') || 15, zm = +store.get('czm') || 100, cm = null;
+  const practice = S.mode === 'practice', redo = !!S.redo || practice, done = new Set(redo ? [] : S.submitted || []); let cur = 0, busy = false, view = 'split', fs = +store.get('cfs') || 15, zm = +store.get('czm') || 100, cm = null;
   const probs = S.problems;
   const saveLocal = () => { if (redo) return; dirty = true; store.set('ans:' + S.attemptId, answers); };
   const entry = i => answers[i] ||= { lang: probs[i].langs[0], code: TEMPLATE[probs[i].langs[0]] || '' };
@@ -63,7 +63,7 @@ function codeUI() {
       <button class="mini" id="mx2" title="Phóng to khung code / thu về">⛶</button></div>
       <div class="cscroll ccol"><div id="nextbox" class="nextbox" hidden></div><div id="edwrap" class="edwrap"><textarea id="src" class="src" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea></div>
         <div class="cbot"><label>Dữ liệu nhập khi chạy thử<textarea id="stdin" class="stdin" spellcheck="false"></textarea></label>
-        <div class="crow"><button id="run">▶ Chạy thử</button>${redo ? '<button id="submit">Nộp lại (không tính điểm chính thức)</button><button id="exit" class="alt">Thoát</button>' : probs.length > 1 ? '<button id="subp">Nộp bài này</button><button id="submit" class="alt">Kết thúc bài thi</button>' : '<button id="submit" class="alt">Nộp bài</button>'}</div>
+        <div class="crow"><button id="run">▶ Chạy thử</button>${redo ? `<button id="submit">${practice ? 'Nộp bài (chấm ngay)' : 'Nộp lại (không tính điểm chính thức)'}</button><button id="exit" class="alt">Thoát</button>` : probs.length > 1 ? '<button id="subp">Nộp bài này</button><button id="submit" class="alt">Kết thúc bài thi</button>' : '<button id="submit" class="alt">Nộp bài</button>'}</div>
         <pre class="cout" id="out">Kết quả chạy thử sẽ hiện ở đây.</pre></div></div></section></div>`;
   const setView = v => { view = v; $('#cw').className = 'codewrap v-' + v; $('#mx1').textContent = v === 'stmt' ? '🗗' : '⛶'; $('#mx2').textContent = v === 'code' ? '🗗' : '⛶'; cm && setTimeout(() => cm.refresh(), 30); };
   $('#mx1').onclick = () => setView(view === 'stmt' ? 'split' : 'stmt');
@@ -170,11 +170,12 @@ function codeUI() {
   };
   const show_tabs = () => app.querySelectorAll('[data-p]').forEach(b => b.textContent = `Bài ${+b.dataset.p + 1}${done.has(+b.dataset.p) ? ' ✓' : ''}`);
   if (redo) {
-    $('#exit').onclick = () => showResult(window.__codeR);
+    const leave = () => practice ? (store.set('current', null), S = null, location.reload()) : showResult(window.__codeR);
+    $('#exit').onclick = leave;
     $('#submit').onclick = async () => {
-      if (!confirm('Nộp lại để máy chấm kiểm tra? Kết quả lần này chỉ để em tham khảo, không tính vào điểm chính thức.')) return;
+      if (!practice && !confirm('Nộp lại để máy chấm kiểm tra? Kết quả lần này chỉ để em tham khảo, không tính vào điểm chính thức.')) return;
       const b = $('#submit'); b.disabled = true; $('#out').className = 'cout'; $('#out').textContent = '⏳ Đang chấm…';
-      try { const r = await api('redoSubmit', { ...ids(), answers }); app.innerHTML = codeRedoResult(r); $('#again').onclick = () => startRedo(); $('#exit').onclick = () => showResult(window.__codeR); }
+      try { const r = await api('redoSubmit', { ...ids(), answers }); app.innerHTML = codeRedoResult(r); $('#again').onclick = () => practice ? (S.redo = true, codeUI()) : startRedo(); $('#exit').onclick = leave; scrollTo(0, 0); }
       catch (e) { b.disabled = false; $('#out').className = 'cout bad'; $('#out').textContent = e.message; }
     };
     show(0); loadCM().then(ok => { if (ok && $('#src')) makeCM(entry(cur), probs[cur]); }); return;
@@ -194,11 +195,13 @@ function codeResult(r) {
   window.__codeR = r;
   return `<div class="card"><h2>Đã nộp bài</h2><p>${esc(r.name)} — ${esc(r.cls)}</p>${r.reason === 'violation' ? '<p class="err">Bài bị thu tự động do em rời màn hình thi quá số lần cho phép.</p>' : ''}
     <p>Bài làm của em đã được ghi nhận. Giáo viên sẽ công bố kết quả sau.</p>
+    <div id="board"></div>
     <div class="crow"><button id="seeMine" class="alt">👁 Xem lại bài làm của em</button><span id="after"></span></div>
     <button class="alt" id="home">Về trang chủ</button></div>`;
 }
 // Các nút sau khi nộp bài: xem bài mình, xem code của các bạn, nộp lại (chỉ hiện khi đã hết giờ nếu giáo viên bật)
 async function codeAfterUI() {
+  codeBoardUI();
   const back = () => showResult(window.__codeR);
   const codeCards = (title, d) => `<div class="card"><button class="alt" id="bk">← Quay lại</button><h2>${esc(title)}</h2><p>${esc(d.name)} — ${esc(d.cls)}</p></div>` +
     d.problems.map((p, i) => `<section class="card"><b>Bài ${i + 1}. ${esc(p.title)}</b> <span class="muted">${LANG[p.lang] || ''}</span><pre class="cout">${esc(p.code || '(bỏ trống)')}</pre></section>`).join('');
@@ -227,5 +230,25 @@ function codeRedoResult(r) {
     <button id="again">Sửa và nộp lại</button> <button class="alt" id="exit">Thoát</button></div>` +
     r.detail.map((d, i) => `<div class="card"><b>Bài ${i + 1}. ${esc(d.title)}</b> — đạt ${d.passed}/${d.total} test ${d.lang ? '(' + LANG[d.lang] + ')' : ''}
       <div class="tests">${d.tests.map((t, k) => `<span class="tcase">Test ${k + 1} ${chip(t)}</span>`).join('')}</div>
-      ${d.compile ? `<pre class="cout bad">${esc(d.compile)}</pre>` : ''}</div>`).join('');
+      ${testsView(d)}</div>`).join('');
+}
+// Test sai: chỉ có dữ liệu khi giáo viên cho xem test
+function testsView(d) {
+  return (d.compile ? `<pre class="cout bad">${esc(d.compile)}</pre>` : '') + (d.fails || []).map(f => `<details class="tfail"><summary>Test ${f.k} — ${(VERDICT[f.v] || VERDICT.ERR)[0]}</summary>
+    <b>Dữ liệu vào</b><pre class="cout">${esc(f.in)}</pre><b>Kết quả đúng</b><pre class="cout ok">${esc(f.out)}</pre>${f.o ? `<b>Chương trình của em in ra</b><pre class="cout bad">${esc(f.o)}</pre>` : ''}${f.e ? `<pre class="cout bad">${esc(f.e)}</pre>` : ''}</details>`).join('');
+}
+// Bảng "Kết quả làm bài" khi giáo viên công bố
+async function codeBoardUI() {
+  const box = $('#board'); if (!box) return;
+  let d; try { d = await api('board', ids()); } catch { return; }
+  if (!d.published) return;
+  const chip = t => { const v = VERDICT[t.v] || VERDICT.ERR; return `<span class="chip ${v[1]}" title="${v[0]}">${t.v}</span>`; };
+  const when = t => t ? new Date(t).toLocaleString('vi-VN') : '';
+  const mine = d.rows.find(r => r.id === d.mineId);
+  box.innerHTML = `<div class="card"><h3>Kết quả của em</h3>${!d.mine ? '<p>⏳ Bài của em đang được chấm. <button class="alt" id="bref">Làm mới</button></p>' : `<p>Điểm: <b class="score" style="font-size:1.6em">${d.mine.score}</b> / ${d.max}${mine ? ` · Test đúng ${mine.ok} · Test sai ${mine.bad}` : ''}</p>` +
+    d.mine.detail.map((x, i) => `<p><b>Bài ${i + 1}. ${esc(x.title)}</b> — đạt ${x.passed}/${x.total} test (${LANG[x.lang] || ''})</p><div class="tests">${x.tests.map((t, k) => `<span class="tcase">Test ${k + 1} ${chip(t)}</span>`).join('')}</div>${testsView(x)}`).join('') + (d.showTests ? '' : '<p class="muted">Giáo viên không cho xem nội dung test sai.</p>')}</div>
+    <div class="card"><h3>Danh sách kết quả cả lớp</h3><div style="overflow:auto"><table><tr><th>#</th><th>Họ tên</th><th>Lớp</th><th>Số bài đã làm</th><th>Điểm</th><th>Test đúng</th><th>Test sai</th><th>Thời gian chấm</th></tr>${d.rows.map((r, i) => `<tr ${r.id === d.mineId ? 'style="background:#eff6ff;font-weight:600"' : ''}><td>${i + 1}</td><td>${esc(r.name)}</td><td>${esc(r.cls)}</td><td>${r.pending ? '—' : r.done + '/' + r.total}</td><td>${r.pending ? 'đang chấm' : r.score}</td><td>${r.pending ? '' : r.ok}</td><td>${r.pending ? '' : r.bad}</td><td>${r.pending ? '' : when(r.at)}</td></tr>`).join('')}</table></div>
+    <button class="alt" id="bref2">Làm mới</button></div>`;
+  box.querySelectorAll('#bref,#bref2').forEach(b => b.onclick = () => codeBoardUI());
+  if (!d.mine) setTimeout(codeBoardUI, 5000);
 }

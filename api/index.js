@@ -135,9 +135,18 @@ async function gradeCode(exam, answers, pre = {}) {
   const parts = await Promise.all(exam.problems.map((p, i) => pre[i] ? pre[i] : judged(cfg => gradeProblem(cfg, { ...p, tests: tests[p.id] || [] }, answers[i]?.lang, answers[i]?.code))));
   let raw = 0, max = 0;
   const detail = parts.map((g, i) => { const pts = exam.problems[i].points || 1; max += pts; if (g.weight) raw += pts * g.earned / g.weight; return { title: exam.problems[i].title, ...g }; });
-  return { raw: +raw.toFixed(3), max: +max.toFixed(3), score: exam.scoring === 'sum' ? +raw.toFixed(2) : max ? +(raw / max * 10).toFixed(2) : 0, detail,
+  return { gradedAt: Date.now(), raw: +raw.toFixed(3), max: +max.toFixed(3), score: exam.scoring === 'sum' ? +raw.toFixed(2) : max ? +(raw / max * 10).toFixed(2) : 0, detail,
     pre: Object.fromEntries(Object.entries(pre).map(([k, v]) => [k, v])) };
 }
+// Test sai của một bài: dữ liệu vào, kết quả đúng, kết quả của em (chỉ gửi khi giáo viên cho xem test)
+async function failTests(exam, detail) {
+  const tests = await testsOf(exam.id);
+  return detail.map((d, i) => {
+    const list = tests[exam.problems[i].id] || [];
+    return (d.tests || []).map((t, k) => ({ t, k })).filter(x => x.t.v !== 'AC' && x.t.v !== 'EMPTY').slice(0, 8).map(({ t, k }) => ({ k: k + 1, v: t.v, in: String(list[k]?.in ?? '').slice(0, 1500), out: String(list[k]?.out ?? '').slice(0, 1500), o: t.o || '', e: t.e || '' }));
+  });
+}
+const publicDetail = (d, fails) => d.map((x, i) => ({ title: x.title, lang: x.lang, passed: x.passed, total: x.total, tests: x.tests.map(t => ({ v: t.v, t: t.t })), ...(fails ? { compile: x.compile, fails: fails[i] } : {}) }));
 const codeMax = e => +e.problems.reduce((s, p) => s + (p.points || 1), 0).toFixed(3);
 
 // Kiểm tra họ tên, lớp (và mã nếu trùng tên) theo danh sách giáo viên nhập
@@ -466,13 +475,32 @@ const student = {
   // Nộp lại: chấm ngay và cho học sinh xem kết quả, nhưng không đổi điểm chính thức
   async redoSubmit(b) {
     const { att, exam } = await getAttempt(b);
-    need(isCode(exam) && exam.allowRedo === true && await getH('res:' + exam.id, att.id) && await examEnded(exam), 'Chưa nộp lại được.');
+    need(isCode(exam), 'Đề này không có nộp lại.');
+    // Đề ôn tập: nộp bao nhiêu lần cũng được, chấm ngay và cho xem kết quả
+    if (exam.mode !== 'practice') need(exam.allowRedo === true && await getH('res:' + exam.id, att.id) && await examEnded(exam), 'Chưa nộp lại được.');
     const list = await getH('redo:' + exam.id, att.id) || [];
-    need(!list.length || Date.now() - list[list.length - 1].at > 8000, 'Em chờ vài giây rồi nộp lại.', 429);
+    need(!list.length || Date.now() - list[list.length - 1].at > (exam.mode === 'practice' ? 4000 : 8000), 'Em chờ vài giây rồi nộp lại.', 429);
     const clean = cleanCode(exam, b.answers), g = await gradeCode(exam, clean);
     list.push({ at: Date.now(), score: g.score, raw: g.raw, max: g.max, answers: clean });
     await setH('redo:' + exam.id, att.id, list.slice(-20));
-    return { score: g.score, max: exam.scoring === 'sum' ? g.max : 10, official: false, detail: g.detail.map(d => ({ title: d.title, lang: d.lang, passed: d.passed, total: d.total, tests: d.tests.map(t => ({ v: t.v, t: t.t })), compile: d.compile })) };
+    return { score: g.score, max: exam.scoring === 'sum' ? g.max : 10, official: false, detail: publicDetail(g.detail, exam.showTests === true ? await failTests(exam, g.detail) : null) };
+  },
+
+  // Bảng "Kết quả làm bài": danh sách học sinh, số bài, điểm, số test đúng/sai, giờ chấm (khi giáo viên công bố)
+  async board(b) {
+    const { att, exam } = await getAttempt(b), mine = await getH('res:' + exam.id, att.id);
+    need(isCode(exam) && mine, 'Em chưa nộp bài.');
+    if (exam.publish !== true) return { published: false };
+    const [atts, ress] = await Promise.all([allH('att:' + exam.id), allH('res:' + exam.id)]);
+    const rows = Object.values(atts).filter(a => ress[a.id]).map(a => {
+      const r = ress[a.id], base = { id: a.id, name: a.name, cls: a.cls, total: exam.problems.length };
+      if (r.pending || !r.detail) return { ...base, pending: true };
+      const ok = r.detail.reduce((x, d) => x + d.passed, 0), all = r.detail.reduce((x, d) => x + d.total, 0);
+      return { ...base, done: (r.answers || []).filter(x => x?.code?.trim()).length, score: r.score, ok, bad: all - ok, at: r.gradedAt || r.at };
+    }).sort((x, y) => (y.score ?? -1) - (x.score ?? -1) || x.name.localeCompare(y.name, 'vi'));
+    const showTests = exam.showTests === true;
+    return { published: true, showTests, max: exam.scoring === 'sum' ? codeMax(exam) : 10, rows, mineId: att.id,
+      mine: mine.pending || !mine.detail ? null : { score: mine.score, detail: publicDetail(mine.detail, showTests ? await failTests(exam, mine.detail) : null) } };
   },
 
   // Nộp riêng từng bài trong đề nhiều bài: khoá bài đó lại, rồi chọn bài tiếp theo
@@ -575,9 +603,9 @@ async function saveCodeExam(e) {
   need(bytes < 700000, 'Bộ test quá lớn (tổng hơn 700 KB). Hãy bớt dữ liệu hoặc số test.');
   const count = v => v === '' || v == null || !(Number(v) >= 0) ? null : Math.floor(Number(v));
   const out = { id: old?.id || randomUUID().slice(0, 8), createdAt: old?.createdAt || Date.now(), kind: 'code',
-    title: String(e.title).trim(), subject: String(e.subject || ''), ...groupOf(e), mode: 'exam',
-    duration: num(e.duration, 45, 0, 600), classes: (e.classes || []).map(String), open: !!e.open, lobby: e.lobby !== false,
-    scoring: 'sum', shareCode: e.shareCode === true, allowRedo: e.allowRedo === true, monitor: !!e.monitor, allowPhone: false, showAnswers: 'never', opensAt: num(e.opensAt, 0, 0, 1e15), closesAt: num(e.closesAt, 0, 0, 1e15),
+    title: String(e.title).trim(), subject: String(e.subject || ''), ...groupOf(e), mode: e.mode === 'practice' ? 'practice' : 'exam',
+    duration: e.mode === 'practice' ? 0 : num(e.duration, 45, 0, 600), classes: (e.classes || []).map(String), open: !!e.open, lobby: e.mode !== 'practice' && e.lobby !== false,
+    scoring: 'sum', publish: e.publish === true, showTests: e.showTests === true, shareCode: e.shareCode === true, allowRedo: e.allowRedo === true, monitor: e.mode !== 'practice' && !!e.monitor, allowPhone: false, showAnswers: 'never', opensAt: num(e.opensAt, 0, 0, 1e15), closesAt: num(e.closesAt, 0, 0, 1e15),
     maxViolations: count(e.maxViolations) ?? 2, problems, questions: [], images: {}, points: { mc: 0, tf: 0, sa: 0 }, pick: {} };
   out.hold = lobbyOn(out) && (out.open && !old?.open ? true : !!old?.hold);
   if (out.open && !old?.open && out.opensAt && out.opensAt < Date.now() - 12 * 3600000) out.opensAt = 0;
@@ -760,7 +788,7 @@ const admin = {
       if (!res[a.id] && expired(a)) res[a.id] = await finish(exam, a);
     const queue = Object.entries(await allH('wait:' + id)).filter(([k, w]) => Date.now() - w.at < 40000 && !Object.values(att).some(a => a.sKey === k)).map(([, w]) => ({ name: w.name, cls: w.cls }));
     return { waiting: waiting(exam), opensAt: exam.opensAt || 0, queue, rows: Object.values(att).map(a => ({ reason: res[a.id]?.reason || '', phone: !!a.phone, id: a.id, name: a.name, cls: a.cls, code: a.code, device: a.device.slice(0, 8),
-      pending: !!res[a.id]?.pending, startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, edited: !!res[a.id]?.edited, violations: vio[a.id] || 0,
+      pending: !!res[a.id]?.pending, ok: res[a.id]?.detail?.reduce((x, d) => x + d.passed, 0) ?? null, bad: res[a.id]?.detail?.reduce((x, d) => x + d.total - d.passed, 0) ?? null, gradedAt: res[a.id]?.gradedAt || 0, startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, edited: !!res[a.id]?.edited, violations: vio[a.id] || 0,
       answered: (ans[a.id] || res[a.id]?.answers || []).filter(x => x !== null && x !== '').length, total: a.layout.length })) };
   },
   async papers({ id, attemptIds }) {

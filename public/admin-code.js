@@ -165,6 +165,7 @@ function editCode(e) {
   const chk = (id, on, label) => `<label><input type="checkbox" id="${id}" ${on ? 'checked' : ''}>${label}</label>`;
   const draw = () => {
     app.innerHTML = `<div class="card"><h2>${e ? 'Sửa đề lập trình' : 'Tạo đề lập trình'}</h2><div class="grid">
+      <label>Loại đề<select id="mode"><option value="exam" ${x.mode !== 'practice' ? 'selected' : ''}>Kiểm tra (nộp một lần, có giám sát)</option><option value="practice" ${x.mode === 'practice' ? 'selected' : ''}>Ôn tập (học sinh nộp bao nhiêu lần cũng được, chấm ngay)</option></select></label>
       <label>Tên đề<input id="title" value="${esc(x.title || '')}"></label>
       <label>Môn<input id="subject" list="sj" value="${esc(x.subject || '')}"><datalist id="sj">${(data.catalog || []).map(m => `<option value="${esc(m)}">`).join('')}</datalist></label>
       ${groupSelects(x)}
@@ -173,6 +174,7 @@ function editCode(e) {
       <label>Mở lúc (bỏ trống nếu không hẹn)<input type="datetime-local" id="opensAt" value="${local(x.opensAt)}"></label>
       <label>Đóng lúc (bỏ trống nếu không hẹn)<input type="datetime-local" id="closesAt" value="${local(x.closesAt)}"></label></div>
       <p>${chk('monitor', x.monitor, 'Giám sát màn hình (học sinh phải chia sẻ toàn bộ màn hình, rời màn hình bị ghi nhận)')}</p>
+      <p>${chk('publish', x.publish === true, 'Công bố bảng "Kết quả làm bài" cho học sinh (danh sách học sinh, số bài, điểm, số test đúng/sai, giờ chấm)')}<br>${chk('showTests', x.showTests === true, 'Cho học sinh xem test sai (dữ liệu vào, kết quả đúng, kết quả chương trình của em)')}</p>
       <p>${chk('shareCode', x.shareCode ?? !x.id, 'Khi hết thời gian, cho học sinh xem code của nhau')}<br>${chk('allowRedo', x.allowRedo ?? !x.id, 'Khi hết thời gian, cho học sinh nộp lại và xem kết quả (không tính vào điểm chính thức)')}</p>
       <p><b>Lớp được thi</b> (không chọn = tất cả)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${(x.classes || []).includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p></div>
       <p id="sumpts" class="muted"></p>
@@ -184,7 +186,7 @@ function editCode(e) {
     // Lưu lại những gì đang gõ trước khi vẽ lại giao diện
     if ($('#title')) Object.assign(x, { program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value,
       opensAt: $('#opensAt').value ? new Date($('#opensAt').value).getTime() : 0, closesAt: $('#closesAt').value ? new Date($('#closesAt').value).getTime() : 0,
-      monitor: $('#monitor').checked, shareCode: $('#shareCode').checked, allowRedo: $('#allowRedo').checked, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value) });
+      monitor: $('#monitor').checked, shareCode: $('#shareCode').checked, allowRedo: $('#allowRedo').checked, publish: $('#publish').checked, showTests: $('#showTests').checked, mode: $('#mode').value, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value) });
     problems.forEach((p, i) => {
       const c = document.querySelector(`.prob[data-i="${i}"]`); if (!c) return;
       p.title = c.querySelector('.pt').value; p.statement = c.querySelector('.ps').value;
@@ -281,7 +283,7 @@ function editCode(e) {
       grab();
       const time = id => $(id).value ? new Date($(id).value).getTime() : 0;
       const exam = { id: x.id, kind: 'code', program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value,
-        opensAt: time('#opensAt'), closesAt: time('#closesAt'), monitor: $('#monitor').checked, shareCode: $('#shareCode').checked, allowRedo: $('#allowRedo').checked, lobby: x.lobby !== false, open: !!x.open,
+        opensAt: time('#opensAt'), closesAt: time('#closesAt'), monitor: $('#monitor').checked, shareCode: $('#shareCode').checked, allowRedo: $('#allowRedo').checked, publish: $('#publish').checked, showTests: $('#showTests').checked, mode: $('#mode').value, lobby: x.lobby !== false, open: !!x.open,
         classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), problems };
       if (JSON.stringify(exam).length > 900000) return alert('Bộ test quá lớn. Hãy bớt dữ liệu hoặc số test.');
       await call('saveExam', { exam }); await home();
