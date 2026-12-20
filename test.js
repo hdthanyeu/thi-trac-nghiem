@@ -517,3 +517,50 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   mock.close();
   console.log('KIỂM TRA NHẬP XUẤT QUA TỆP ĐẠT');
 }
+
+{
+  // TÀI KHOẢN GIÁO VIÊN THEO LỚP, ĐỔI MẬT KHẨU, TẢI BỘ TEST LỚN THEO MẢNH
+  const { gzipSync } = await import('node:zlib');
+  const { token: A } = await call('login', { password: 'matkhauthu1' });
+  await call('saveClass', { token: A, cls: 'TA1', students: [{ code: 'A1', name: 'An Một' }] });
+  await call('saveClass', { token: A, cls: 'TB1', students: [{ code: 'B1', name: 'Bình Một' }] });
+  assert.equal((await call('saveTeacher', { token: A, user: 'co.lan', name: 'Cô Lan', password: 'matkhaulan1', classes: ['TA1'] })).code, 200);
+  assert.notEqual((await call('saveTeacher', { token: A, user: 'admin', name: 'x', password: 'matkhaulan1', classes: [] })).code, 200, 'không dùng tên admin');
+  assert.equal((await call('login', { user: 'co.lan', password: 'sai-mat-khau' })).code, 401);
+  const L = await call('login', { user: 'co.lan', password: 'matkhaulan1' }); assert.equal(L.code, 200); const TL = L.token;
+  const ov = await call('overview', { token: TL }); assert.deepEqual(Object.keys(ov.classes), ['TA1']); assert.equal(ov.admin, false);
+  assert.equal((await call('listTeachers', { token: TL })).code, 403, 'giáo viên không quản lý tài khoản');
+  assert.equal((await call('deleteClass', { token: TL, cls: 'TA1' })).code, 403);
+  assert.equal((await call('saveClass', { token: TL, cls: 'TB1', students: [{ code: 'x', name: 'Lạ' }] })).code, 403, 'không sửa lớp khác');
+  assert.equal((await call('saveExam', { token: TL, exam: { title: 'Của lớp B', questions: p.questions, classes: ['TB1'], duration: 10, points: { mc: .25, tf: 1, sa: .25 } } })).code, 403);
+  assert.equal((await call('saveExam', { token: TL, exam: { title: 'Không chọn lớp', questions: p.questions, classes: [], duration: 10, points: { mc: .25, tf: 1, sa: .25 } } })).code, 403);
+  const mine = await call('saveExam', { token: TL, exam: { title: 'Của lớp A', questions: p.questions, classes: ['TA1'], duration: 10, points: { mc: .25, tf: 1, sa: .25 } } }); assert.equal(mine.code, 200);
+  const other = await call('saveExam', { token: A, exam: { title: 'Của lớp B', questions: p.questions, classes: ['TB1'], duration: 10, points: { mc: .25, tf: 1, sa: .25 } } });
+  const ov2 = await call('overview', { token: TL }); assert.deepEqual(ov2.exams.map(e => e.title), ['Của lớp A']);
+  assert.equal((await call('results', { token: TL, id: other.id })).code, 403, 'không xem kết quả lớp khác');
+  assert.equal((await call('results', { token: TL, id: mine.id })).code, 200);
+  // Đổi mật khẩu
+  assert.equal((await call('changePassword', { token: TL, old: 'sai', neu: 'matkhaumoi1' })).code, 400);
+  assert.equal((await call('changePassword', { token: TL, old: 'matkhaulan1', neu: 'matkhaumoi1' })).code, 200);
+  assert.equal((await call('login', { user: 'co.lan', password: 'matkhaulan1' })).code, 401);
+  assert.equal((await call('login', { user: 'co.lan', password: 'matkhaumoi1' })).code, 200);
+  // Khoá tài khoản thì token cũ hết hiệu lực
+  await call('saveTeacher', { token: A, user: 'co.lan', name: 'Cô Lan', classes: ['TA1'], active: false });
+  assert.equal((await call('overview', { token: TL })).code, 401);
+  // Quản trị đổi mật khẩu trong trình duyệt
+  assert.equal((await call('changePassword', { token: A, old: 'matkhauthu1', neu: 'Mk-test-pass-77' })).code, 200);
+  assert.equal((await call('login', { password: 'matkhauthu1' })).code, 401);
+  const A2 = (await call('login', { password: 'Mk-test-pass-77' })).token; assert.ok(A2);
+  assert.equal((await call('changePassword', { token: A2, old: 'Mk-test-pass-77', neu: 'matkhauthu1' })).code, 200);
+  // Bộ test lớn theo mảnh
+  const big = Array.from({ length: 30 }, (_, i) => ({ in: randomBytes(60000).toString('base64'), out: String(i), w: 1 }));
+  const b64 = gzipSync(JSON.stringify(big)).toString('base64'); assert.ok(b64.length > 1000000, 'lớn hơn 1 MB sau khi nén');
+  const A3 = (await call('login', { password: 'matkhauthu1' })).token, n = Math.ceil(b64.length / 700000);
+  await Promise.all(Array.from({ length: n }, (_, i) => call('putTestPart', { token: A3, key: 'bigkey001', i, data: b64.slice(i * 700000, (i + 1) * 700000) })));
+  const cm = await call('commitTests', { token: A3, key: 'bigkey001', n }); assert.equal(cm.code, 200); assert.equal(cm.tmeta.length, 30);
+  const mkB = await call('saveExam', { token: A3, exam: { kind: 'code', title: 'Test lớn', classes: ['TA1'], duration: 10, problems: [{ title: 'A', statement: 'đề', tk: 'bigkey001', tmeta: cm.tmeta, langs: ['python'] }] } });
+  assert.equal(mkB.code, 200, JSON.stringify(mkB));
+  const gt = await call('getTests', { token: A3, id: mkB.id, pid: (await call('getExam', { token: A3, id: mkB.id })).exam.problems[0].id }); assert.equal(gt.tests.length, 30); assert.equal(gt.tests[29].out, '29');
+  await call('deleteExam', { token: A3, id: mkB.id });
+  console.log('KIỂM TRA TÀI KHOẢN GIÁO VIÊN, ĐỔI MẬT KHẨU, TEST LỚN THEO MẢNH ĐẠT');
+}

@@ -292,17 +292,29 @@ function editCode(e) {
         classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), problems };
       // Mỗi bài tải bộ test lên riêng (chỉ bài nào có thay đổi), rồi mới lưu đề nên không bị giới hạn dung lượng
       const btn = $('#save'); const label = btn?.textContent;
-      // Nén gzip rồi tải các bài lên song song: nhanh hơn nhiều so với gửi lần lượt
+      // Nén gzip, cắt thành mảnh nhỏ rồi tải song song (bộ test lớn không còn bị giới hạn 1 MB)
       const todo = problems.map((p, i) => ({ p, i })).filter(({ p }) => p.tests && !(p.tk && p._sig === sig(p.tests)));
-      let done = 0; const show = () => { if (btn) btn.textContent = `Đang tải bộ test ${done}/${todo.length} bài…`; }; show();
-      const up = async ({ p, i }) => {
-        const key = 'k' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-5);
-        const tests = p.tests.map(t => ({ in: t.in, out: t.out, w: t.w }));
-        const r = await call('putTests', { key, ...(await gzip(tests)) }).catch(e => { throw new Error(`Bài ${i + 1}: ${e.message}`); });
-        p.tk = key; p.tmeta = r.tmeta; p._sig = sig(p.tests); done++; show();
-      };
-      try { let next = 0; await Promise.all(Array.from({ length: Math.min(3, todo.length) }, async () => { while (next < todo.length) await up(todo[next++]); })); }
-      catch (e) { if (btn) btn.textContent = label; throw e; }
+      const show = t => { if (btn) btn.textContent = t; };
+      try {
+        const jobs = [];
+        for (const t of todo) {
+          show(`Đang nén bộ test bài ${t.i + 1}…`);
+          const tests = t.p.tests.slice(0, 100).map(q => ({ in: String(q.in).replace(/\r/g, ''), out: String(q.out).replace(/\r/g, ''), w: q.w }));
+          t.key = 'k' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-5);
+          const b64 = await gzipB64(tests);
+          if (b64 == null) { t.plain = tests; continue; }
+          t.n = Math.ceil(b64.length / 700000); if (t.n > 60) throw new Error(`Bài ${t.i + 1}: bộ test quá lớn (sau khi nén vẫn hơn 40 MB). Hãy bớt test hoặc rút gọn dữ liệu.`);
+          for (let n = 0; n < t.n; n++) jobs.push({ t, n, data: b64.slice(n * 700000, (n + 1) * 700000) });
+        }
+        let sent = 0; const total = jobs.reduce((a, j) => a + j.data.length, 0), mb = v => (v / 1e6).toFixed(1);
+        let next = 0;
+        await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, async () => { while (next < jobs.length) { const j = jobs[next++]; await call('putTestPart', { key: j.t.key, i: j.n, data: j.data }).catch(e => { throw new Error(`Bài ${j.t.i + 1}: ${e.message}`); }); sent += j.data.length; show(`Đang tải ${mb(sent)}/${mb(total)} MB…`); } }));
+        for (const t of todo) {
+          show(`Đang xác nhận bài ${t.i + 1}…`);
+          const r = t.plain ? await call('putTests', { key: t.key, tests: t.plain }) : await call('commitTests', { key: t.key, n: t.n });
+          t.p.tk = t.key; t.p.tmeta = r.tmeta; t.p._sig = sig(t.p.tests);
+        }
+      } catch (e) { show(label); throw e; }
       const slim = { ...exam, problems: problems.map(({ tests, _sig, samples, ...p }) => p) };
       if (JSON.stringify(slim).length > 4000000) { if (btn) btn.textContent = label; return alert('Phần đề bài (Word/hình) quá lớn, hãy bớt tệp hoặc bỏ tick "Giữ nguyên định dạng".'); }
       try { await call('saveExam', { exam: slim }); } finally { if (btn) btn.textContent = label; }
@@ -314,11 +326,11 @@ function editCode(e) {
 
 const newProblem = () => ({ title: '', statement: '', langs: ['python', 'cpp'], timeLimit: 2, memLimit: 256, points: 10, cmp: 'lines', tests: [{ in: '', out: '', w: 1 }] });
 
-const gzip = async tests => {
-  if (typeof CompressionStream === 'undefined') return { tests };
+const gzipB64 = async tests => {
+  if (typeof CompressionStream === 'undefined') return null;
   const buf = new Uint8Array(await new Response(new Blob([JSON.stringify(tests)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
   let bin = ''; for (let i = 0; i < buf.length; i += 32768) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 32768));
-  return { gz: btoa(bin) };
+  return btoa(bin);
 };
 const hasTests = p => p.tests ? p.tests.some(t => t.in || t.out) : (p.tmeta || []).length > 0;
 const tcount = p => p.tests ? p.tests.length : (p.tmeta || []).length;

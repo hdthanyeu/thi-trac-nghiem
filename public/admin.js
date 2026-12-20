@@ -9,10 +9,10 @@ const sheet = (rows, name) => { const wb = XLSX.utils.book_new(); XLSX.utils.boo
 
 function login() {
   clearInterval(poll); $('#nav').innerHTML = '';
-  app.innerHTML = '<form class="card" id="f"><h2>Đăng nhập giáo viên</h2><label>Mật khẩu quản trị<input type="password" id="pw"></label><button>Đăng nhập</button><p class="err" id="err"></p></form>';
+  app.innerHTML = '<form class="card" id="f"><h2>Đăng nhập giáo viên</h2><label>Tên đăng nhập <span class="muted">(quản trị để trống)</span><input id="un" autocomplete="username"></label><label>Mật khẩu<input type="password" id="pw" autocomplete="current-password"></label><button>Đăng nhập</button><p class="err" id="err"></p></form>';
   $('#f').onsubmit = async e => {
     e.preventDefault();
-    try { token = (await api('login', { password: $('#pw').value })).token; store.set('token', token); home(); }
+    try { token = (await api('login', { user: $('#un').value, password: $('#pw').value })).token; store.set('token', token); home(); }
     catch (x) { $('#err').textContent = x.message; }
   };
 }
@@ -20,10 +20,11 @@ function login() {
 async function load() {
   clearInterval(poll);
   $('#print')?.remove();
-  $('#nav').innerHTML = '<button class="alt" id="n1">Đề thi</button><button class="alt" id="n2">Lớp học</button><button class="alt" id="n4">Tài liệu ôn tập</button><button class="alt" id="n5">Lượt truy cập</button><button class="alt" id="n6">⚡ Tốc độ</button><button class="alt" id="n3">Thoát</button>';
-  $('#n4').onclick = guard(lessons);
-  $('#n5').onclick = guard(visits);
-  $('#n6').onclick = guard(async () => {
+  data = await call('overview');
+  $('#nav').innerHTML = '<button class="alt" id="n1">Đề thi</button><button class="alt" id="n2">Lớp học</button>' + (data.admin ? '<button class="alt" id="n4">Tài liệu ôn tập</button><button class="alt" id="n5">Lượt truy cập</button><button class="alt" id="n6">⚡ Tốc độ</button><button class="alt" id="n7">👥 Giáo viên</button>' : '') + `<button class="alt" id="n8">🔑 Đổi mật khẩu</button><button class="alt" id="n3">Thoát (${esc(data.name || '')})</button>`;
+  $('#n8').onclick = guard(changePw);
+  if (data.admin) { $('#n4').onclick = guard(lessons); $('#n5').onclick = guard(visits); $('#n7').onclick = guard(teachers); }
+  if (data.admin) $('#n6').onclick = guard(async () => {
     const ms = async f => { const t = performance.now(); await f(); return Math.round(performance.now() - t); };
     const file = await ms(() => fetch('/logo.svg?' + Date.now(), { cache: 'no-store' }));
     let r; const first = await ms(async () => { r = await call('speed'); });
@@ -32,18 +33,17 @@ async function load() {
   });
   $('#n1').onclick = guard(home); $('#n2').onclick = guard(classes);
   $('#n3').onclick = () => { token = null; store.set('token', null); login(); };
-  data = await call('overview');
 }
 
 async function home() {
   await load();
-  app.innerHTML = '<button id="new">+ Tạo đề mới</button><button id="newcode" class="green">💻 Tạo đề lập trình</button><button id="judge" class="alt">⚙️ Máy chấm</button>' + data.exams.map(e => `<div class="card"><b>${esc(e.title)}</b>
+  app.innerHTML = '<button id="new">+ Tạo đề mới</button><button id="newcode" class="green">💻 Tạo đề lập trình</button>' + (data.admin ? '<button id="judge" class="alt">⚙️ Máy chấm</button>' : '') + data.exams.map(e => `<div class="card"><b>${esc(e.title)}</b>
     <div class="muted">${e.kind === 'code' ? '💻 Lập trình' : e.mode === 'exam' ? 'Kiểm tra' : 'Ôn tập · ' + esc(groupName(e))} · ${esc(e.subject)} · ${e.count} ${e.kind === 'code' ? 'bài' : 'câu'} · ${e.waiting ? '⏳ Phòng chờ' + (e.opensAt ? ', tự bắt đầu lúc ' + when(e.opensAt) : '') : e.open ? '🟢 Đang mở' : '⚪ Đang đóng'}</div>
     <div data-id="${e.id}">${e.open ? '<button data-a="toggle">Đóng đề</button>' : e.mode === 'exam' ? '<button data-a="now" class="green">▶ Thi luôn</button><button data-a="together">👥 Thi cùng</button>' : '<button data-a="toggle">Mở đề</button>'}${e.waiting ? '<button data-a="go" class="red">▶ Bắt đầu thi ngay</button>' : ''}<button data-a="results" class="alt">Kết quả & giám sát</button>
     <button data-a="edit" class="alt">Sửa</button><button data-a="del" class="red">Xoá</button></div></div>`).join('');
   $('#new').onclick = () => edit();
   $('#newcode').onclick = () => editCode();
-  $('#judge').onclick = guard(judgeSettings);
+  if (data.admin) $('#judge').onclick = guard(judgeSettings);
   app.querySelectorAll('[data-a]').forEach(b => b.onclick = guard(async () => {
     const id = b.parentElement.dataset.id, a = b.dataset.a;
     if (a === 'toggle') { await call('toggle', { id }); await home(); }
@@ -361,12 +361,13 @@ async function classes() {
     <p><b>Môn học gán cho các lớp vừa nhập</b> <span class="muted">(học sinh chỉ học được các môn này; không chọn thì giữ nguyên môn đã gán)</span></p>${subjPicker('impSubj')}
     <input type="file" id="xl" accept=".xlsx,.xls,.csv"><button class="alt" id="tpl">Tải file mẫu</button></div>` +
     Object.entries(data.classes).map(([c, l]) => `<details class="card"><summary><b>${esc(c)}</b> — ${l.length} học sinh · ${(data.csubj[c] || []).length ? 'Môn: ' + esc(data.csubj[c].join(', ')) : '<span class="err">⚠ Chưa gán môn, học sinh chưa vào học được</span>'}</summary>
-      <div class="card"><b>Môn học của lớp ${esc(c)}</b>${subjPicker('sj_' + esc(c).replace(/\W/g, '_'), data.csubj[c] || [])}<button data-sub="${esc(c)}">Lưu môn học</button></div><table><tr><th>Mã</th><th>Họ và tên</th></tr>${l.map(s => `<tr><td>${esc(s.code)}</td><td>${esc(s.name)}</td></tr>`).join('')}</table><button class="red" data-del="${esc(c)}">Xoá lớp</button></details>`).join('');
+      <div class="card"><b>Môn học của lớp ${esc(c)}</b>${subjPicker('sj_' + esc(c).replace(/\W/g, '_'), data.csubj[c] || [])}<button data-sub="${esc(c)}">Lưu môn học</button></div><table><tr><th>Mã</th><th>Họ và tên</th></tr>${l.map(s => `<tr><td>${esc(s.code)}</td><td>${esc(s.name)}</td></tr>`).join('')}</table>${data.admin ? `<button class="red" data-del="${esc(c)}">Xoá lớp</button>` : ''}</details>`).join('');
   $('#tpl').onclick = () => sheet([{ 'Mã HS': 'HS001', 'Họ và tên': 'Nguyễn Văn An', 'Lớp': '12A1' }, { 'Mã HS': 'HS002', 'Họ và tên': 'Trần Thị Bình', 'Lớp': '12A1' }], 'mau-danh-sach.xlsx');
   $('#xl').onchange = guard(async e => {
     const found = readRoster(XLSX.read(await e.target.files[0].arrayBuffer()));
     const names = Object.keys(found);
     if (!names.length) return alert('Không tìm thấy cột "Họ và tên".');
+    if (!data.admin && names.some(c => !data.classes[c])) return alert('Thầy/cô chỉ nhập được danh sách của lớp mình phụ trách: ' + Object.keys(data.classes).join(', '));
     if (!confirm('Nhập: ' + names.map(c => `${c} (${found[c].length} HS)`).join(', ') + '?')) return;
     const subs = pickedSubj($('#impSubj'));
     for (const c of names) { await call('saveClass', { cls: c, students: found[c] }); if (subs.length) await call('saveClassSubjects', { cls: c, subjects: subs }); }
@@ -753,3 +754,39 @@ async function paper(id, attemptId) {
 }
 
 token ? guard(home)() : login();
+
+
+async function changePw() {
+  clearInterval(poll);
+  app.innerHTML = `<form class="card" id="pf"><h2>🔑 Đổi mật khẩu</h2><label>Mật khẩu hiện tại<input type="password" id="op" autocomplete="current-password"></label>
+    <label>Mật khẩu mới (ít nhất 8 ký tự)<input type="password" id="np" autocomplete="new-password"></label><label>Nhập lại mật khẩu mới<input type="password" id="np2" autocomplete="new-password"></label>
+    <button>Đổi mật khẩu</button> <button type="button" class="alt" id="cx">Huỷ</button></form>`;
+  $('#cx').onclick = guard(home);
+  $('#pf').onsubmit = guard(async ev => {
+    ev.preventDefault();
+    if ($('#np').value !== $('#np2').value) return alert('Hai lần nhập mật khẩu mới chưa giống nhau.');
+    await call('changePassword', { old: $('#op').value, neu: $('#np').value });
+    alert('Đã đổi mật khẩu. Lần đăng nhập sau dùng mật khẩu mới.'); await home();
+  });
+}
+
+// Quản trị: tạo tài khoản giáo viên và phân lớp phụ trách
+async function teachers() {
+  clearInterval(poll);
+  const [{ teachers: list }, ov] = await Promise.all([call('listTeachers'), call('overview')]);
+  const names = Object.keys(ov.classes).sort((a, b) => a.localeCompare(b, 'vi'));
+  const clsBoxes = (sel, cls) => names.map(c => `<label style="display:inline;margin-right:12px"><input type="checkbox" class="${cls}" value="${esc(c)}" ${sel.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp nào, hãy nhập danh sách lớp trước.</span>';
+  app.innerHTML = `<div class="card"><h2>👥 Tài khoản giáo viên</h2><p class="muted">Giáo viên chỉ thấy và quản lý các lớp được phân công: đề thi, kết quả, danh sách học sinh của lớp đó. Đề thi của giáo viên phải chọn ít nhất một lớp của mình.</p>
+    <div class="grid"><label>Tên đăng nhập (chữ không dấu, số)<input id="tu"></label><label>Họ tên giáo viên<input id="tn"></label><label>Mật khẩu (ít nhất 8 ký tự)<input id="tp" type="text" autocomplete="off"></label></div>
+    <p><b>Lớp phụ trách</b><br>${clsBoxes([], 'tc')}</p><button id="tadd">Tạo tài khoản</button></div>` +
+    list.map((t, i) => `<div class="card" data-t="${esc(t.user)}"><b>${esc(t.user)}</b> — ${esc(t.name)} ${t.active ? '' : '<span class="err">(đã khoá)</span>'}
+      <p>${clsBoxes(t.classes, 'tc' + i)}</p><label>Mật khẩu mới (để trống nếu không đổi)<input class="tpw" type="text" autocomplete="off"></label>
+      <button data-save="${i}">Lưu</button> <button class="alt" data-lock="${i}">${t.active ? 'Khoá' : 'Mở khoá'}</button> <button class="red" data-rm="${esc(t.user)}">Xoá</button></div>`).join('');
+  $('#tadd').onclick = guard(async () => {
+    await call('saveTeacher', { user: $('#tu').value, name: $('#tn').value, password: $('#tp').value, classes: [...document.querySelectorAll('.tc:checked')].map(c => c.value) }); await teachers();
+  });
+  const one = i => { const t = list[i], card = document.querySelector(`[data-t="${CSS.escape(t.user)}"]`); return { user: t.user, name: t.name, password: card.querySelector('.tpw').value, classes: [...card.querySelectorAll('.tc' + i + ':checked')].map(c => c.value), active: t.active }; };
+  app.querySelectorAll('[data-save]').forEach(b => b.onclick = guard(async () => { await call('saveTeacher', one(+b.dataset.save)); alert('Đã lưu.'); await teachers(); }));
+  app.querySelectorAll('[data-lock]').forEach(b => b.onclick = guard(async () => { const o = one(+b.dataset.lock); o.active = !o.active; await call('saveTeacher', o); await teachers(); }));
+  app.querySelectorAll('[data-rm]').forEach(b => b.onclick = guard(async () => { if (confirm('Xoá tài khoản ' + b.dataset.rm + '?')) { await call('deleteTeacher', { user: b.dataset.rm }); await teachers(); } }));
+}

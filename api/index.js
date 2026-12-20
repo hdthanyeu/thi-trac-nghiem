@@ -1,5 +1,5 @@
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import '../public/parser.js';
 import { redis, getH, setH, allH, pipe } from '../lib/store.js';
 import { makeLayout, drawCounts, publicQuestions, grade, review } from '../lib/exam.js';
@@ -17,10 +17,23 @@ const examOpen = e => e.open && (lobbyOn(e) || !e.opensAt || Date.now() >= e.ope
 const waiting = e => lobbyOn(e) && (e.opensAt ? Date.now() < e.opensAt : !!e.hold);
 const waitInfo = e => ({ waiting: waiting(e), opensAt: e.opensAt || 0, serverNow: Date.now() });
 
-function checkAdmin(token) {
-  const [exp, mac] = String(token || '').split('.');
-  need(password() && mac && Number(exp) > Date.now() && same(mac, sign(exp)), 'Vui lòng đăng nhập lại.', 401);
+// Mật khẩu lưu dạng băm (scrypt) khi đổi trong trình duyệt; chưa đổi thì dùng ADMIN_PASSWORD trên Vercel
+const hashPw = (pw, salt = randomBytes(8).toString('hex')) => salt + ':' + scryptSync(String(pw), salt, 32).toString('hex');
+const checkPw = (pw, stored) => { try { return same(hashPw(pw, String(stored).split(':')[0]), String(stored)); } catch { return false; } };
+const userKey = u => String(u || '').trim().toLowerCase();
+// Token: hạn.người dùng.chữ ký (người dùng: a = quản trị, còn lại là mã hex của tên đăng nhập giáo viên)
+async function checkAdmin(token) {
+  const [exp, u, mac] = String(token || '').split('.');
+  need(password() && mac && Number(exp) > Date.now() && same(mac, sign(exp + '.' + u)), 'Vui lòng đăng nhập lại.', 401);
+  if (u === 'a') return { admin: true, user: 'admin', name: 'Quản trị' };
+  const user = Buffer.from(u, 'hex').toString();
+  const t = await getH('teachers', user);
+  need(t && t.active !== false, 'Tài khoản không còn hiệu lực. Vui lòng đăng nhập lại.', 401);
+  return { admin: false, user, name: t.name || user, classes: t.classes || [] };
 }
+const TEACHER_ACTIONS = new Set(['overview', 'getExam', 'getTests', 'saveExam', 'putTests', 'uploadPage', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'snapshots', 'forceSubmit', 'allowRetake', 'gradeCode', 'saveClass', 'saveClassSubjects', 'putTestPart', 'commitTests', 'changePassword', 'me']);
+const EXAM_ACTIONS = new Set(['getExam', 'getTests', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'forceSubmit', 'allowRetake', 'gradeCode']);
+const canExam = (who, e) => who.admin || (!!e && (e.classes || []).length > 0 && e.classes.every(c => who.classes.includes(c)));
 
 // Nhớ tạm trong máy chủ để hàng trăm học sinh không phải đọc lại đề (đề có ảnh rất nặng)
 const cache = new Map();
@@ -128,7 +141,10 @@ async function judged(f) {
 // Bộ test lưu nén gzip (base64, tiền tố gz:) nên nhỏ hơn nhiều lần, ghi/đọc Redis nhanh; vẫn đọc được dạng JSON cũ
 const packT = list => 'gz:' + gzipSync(JSON.stringify(list), { level: 6 }).toString('base64');
 const unpackT = raw => !raw ? [] : raw.startsWith('gz:') ? JSON.parse(gunzipSync(Buffer.from(raw.slice(3), 'base64')).toString()) : JSON.parse(raw);
-const testsFor = (exam, p) => cached('ct:' + (p.tk || exam.id + ':' + p.id), async () => p.tk ? unpackT(await redis('GET', 'tst:' + p.tk)) : (JSON.parse(await redis('GET', 'code:' + exam.id) || '{}')[p.id] || []));
+// Bộ test rất lớn được cắt thành nhiều mảnh: tst:<tk> = "gzn:<số mảnh>", mảnh nằm ở tst:<tk>:<i>
+const readT = async tk => { const raw = await redis('GET', 'tst:' + tk); if (!raw?.startsWith('gzn:')) return unpackT(raw); const n = Number(raw.slice(4)); return unpackT('gz:' + (await redis('MGET', ...Array.from({ length: n }, (_, i) => 'tst:' + tk + ':' + i))).join('')); };
+const tstKeys = async tk => { const raw = await redis('GET', 'tst:' + tk); return ['tst:' + tk, ...(raw?.startsWith('gzn:') ? Array.from({ length: Number(raw.slice(4)) }, (_, i) => 'tst:' + tk + ':' + i) : [])]; };
+const testsFor = (exam, p) => cached('ct:' + (p.tk || exam.id + ':' + p.id), async () => p.tk ? readT(p.tk) : (JSON.parse(await redis('GET', 'code:' + exam.id) || '{}')[p.id] || []));
 const metaOf = list => list.map(t => [String(t.in).split('\n').filter(Boolean).length, String(t.out).split('\n').filter(Boolean).length, t.w ?? 1]);
 const cleanTests = (list, num) => (Array.isArray(list) ? list : []).slice(0, 100).map(t => ({ in: String(t.in ?? '').replace(/\r/g, ''), out: String(t.out ?? '').replace(/\r/g, ''), w: num(t.w, 1, 0, 100) || 1 }));
 const codeLayout = e => e.problems.map((_, i) => ({ qi: i, order: [] }));
@@ -559,16 +575,16 @@ const student = {
     return {};
   },
 
-  async login({ password: p }, ctx) {
+  async login({ password: p, user }, ctx) {
     need(password().length >= 8, 'Chưa đặt biến ADMIN_PASSWORD (ít nhất 8 ký tự) trên Vercel.');
     const k = 'fail:' + ctx.ip;
     need(Number(await redis('GET', k) || 0) < 8, 'Sai quá nhiều lần. Thử lại sau 10 phút.', 429);
-    if (!same(sign(String(p)), sign(password()))) {
-      await redis('INCR', k); await redis('EXPIRE', k, 600);
-      throw new Fail('Sai mật khẩu.', 401);
-    }
+    const u = userKey(user); let ok = false, role = 'a', t = null;
+    if (!u || u === 'admin') { const stored = await redis('GET', 'adminpw'); ok = stored ? checkPw(p, stored) : same(sign(String(p)), sign(password())); }
+    else { t = await getH('teachers', u); ok = !!t && t.active !== false && checkPw(p, t.pw); role = Buffer.from(u).toString('hex'); }
+    if (!ok) { await redis('INCR', k); await redis('EXPIRE', k, 600); throw new Fail('Sai tên đăng nhập hoặc mật khẩu.', 401); }
     const exp = String(Date.now() + 12 * 3600000);
-    return { token: exp + '.' + sign(exp) };
+    return { token: exp + '.' + role + '.' + sign(exp + '.' + role), admin: !t, name: t ? t.name || u : 'Quản trị', classes: t?.classes || [] };
   }
 };
 
@@ -623,7 +639,7 @@ async function saveCodeExam(e) {
     } else {
       const same = old?.problems?.find(q => q.tk === tk && q.tmeta);
       if (same) tmeta = same.tmeta; else if (Array.isArray(p.tmeta) && p.tmeta.length && p.tmeta.length <= 100) tmeta = p.tmeta.map(m => [Number(m[0]) || 0, Number(m[1]) || 0, Number(m[2]) || 1]);
-      else { const raw = await redis('GET', 'tst:' + tk); need(raw, 'Bài ' + (i + 1) + ': bộ test chưa được tải lên, hãy thử lưu lại.'); tmeta = metaOf(unpackT(raw)); }
+      else { need(await redis('GET', 'tst:' + tk), 'Bài ' + (i + 1) + ': bộ test chưa được tải lên, hãy thử lưu lại.'); tmeta = metaOf(await readT(tk)); }
     }
     keys.push(tk);
     const langs = ['python', 'cpp'].filter(l => (p.langs || []).includes(l));
@@ -644,7 +660,7 @@ async function saveCodeExam(e) {
   const keep = new Set(problems.map(p => p.docKey).filter(Boolean)), drop = [];
   for (const op of old?.problems || []) if (op.docKey && !keep.has(op.docKey)) for (let n = 0; n < (op.pages || 0); n++) drop.push('docp:' + op.docKey + ':' + n);
   // Xoá bộ test cũ không còn dùng
-  for (const op of old?.problems || []) if (op.tk && !keys.includes(op.tk)) drop.push('tst:' + op.tk);
+  for (const op of old?.problems || []) if (op.tk && !keys.includes(op.tk)) drop.push(...await tstKeys(op.tk));
   if (old && old.problems.some(p => !p.tk)) drop.push('code:' + out.id);
   if (drop.length) await redis('DEL', ...drop);
   return { id: out.id };
@@ -705,11 +721,12 @@ const admin = {
     return { id: meta.id, regraded };
   },
   async deleteLesson({ id }) { await redis('HDEL', 'lessons', String(id)); await redis('DEL', 'lesson:' + id, 'read:' + id, 'try:' + id); return {}; },
-  async overview() {
-    const exams = Object.values(await allH('exams')).sort((a, b) => b.createdAt - a.createdAt);
-    const [classes, subj, lessons] = await Promise.all([allH('classes'), allH('csubj'), allH('lessons')]);
+  async overview(_, ctx) {
+    const exams = Object.values(await allH('exams')).filter(e => canExam(ctx.who, e)).sort((a, b) => b.createdAt - a.createdAt);
+    let [classes, subj, lessons] = await Promise.all([allH('classes'), allH('csubj'), allH('lessons')]);
+    if (!ctx.who.admin) { const mine = o => Object.fromEntries(Object.entries(o).filter(([c]) => ctx.who.classes.includes(c))); classes = mine(classes); subj = mine(subj); lessons = {}; }
     const catalog = [...new Set([...exams.map(e => e.subject), ...Object.values(lessons).map(l => l.subject), ...Object.values(subj).flat()].map(x => String(x || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi'));
-    return { classes, csubj: subj, catalog, exams: exams.map(({ questions, images, problems, ...e }) => ({ ...e, count: e.kind === 'code' ? problems.length : questions.length, waiting: e.open && waiting(e) })) };
+    return { admin: ctx.who.admin, name: ctx.who.name, classes, csubj: subj, catalog, exams: exams.map(({ questions, images, problems, ...e }) => ({ ...e, count: e.kind === 'code' ? problems.length : questions.length, waiting: e.open && waiting(e) })) };
   },
   async getExam({ id }) {
     const exam = await getH('exams', id);
@@ -762,6 +779,20 @@ const admin = {
     need(list.length, 'Bộ test trống.');
     const raw = packT(list); need(raw.length < 950000, 'Bộ test của bài này quá lớn. Hãy bớt dữ liệu hoặc số test.');
     await redis('SET', 'tst:' + key, raw);
+    return { n: list.length, tmeta: metaOf(list) };
+  },
+  // Bộ test lớn: tải lên từng mảnh nhỏ (song song), rồi xác nhận một lần
+  async putTestPart({ key, i, data }) {
+    need(/^[\w-]{8,30}$/.test(key || '') && Number.isInteger(i) && i >= 0 && i < 60 && typeof data === 'string' && data.length <= 900000 && /^[A-Za-z0-9+/=]*$/.test(data), 'Mảnh dữ liệu không hợp lệ.');
+    await redis('SET', 'tst:' + key + ':' + i, data); return {};
+  },
+  async commitTests({ key, n }) {
+    need(/^[\w-]{8,30}$/.test(key || '') && Number.isInteger(n) && n >= 1 && n <= 60, 'Yêu cầu không hợp lệ.');
+    const parts = await redis('MGET', ...Array.from({ length: n }, (_, i) => 'tst:' + key + ':' + i)); need(parts.every(Boolean), 'Thiếu mảnh dữ liệu, hãy thử lại.');
+    let list; try { list = JSON.parse(gunzipSync(Buffer.from(parts.join(''), 'base64'), { maxOutputLength: 150e6 }).toString()); } catch { throw new Fail('Dữ liệu test bị lỗi hoặc quá lớn.'); }
+    need(Array.isArray(list) && list.length && list.length <= 100, 'Mỗi bài cần từ 1 đến 100 test.');
+    list = list.map(t => ({ in: String(t.in ?? ''), out: String(t.out ?? ''), w: Number(t.w) > 0 ? Math.min(Number(t.w), 100) : 1 }));
+    await redis('SET', 'tst:' + key, 'gzn:' + n);
     return { n: list.length, tmeta: metaOf(list) };
   },
   async uploadPage({ key, n, data }) {
@@ -825,7 +856,7 @@ const admin = {
     e.hold = false; if (e.opensAt > Date.now()) e.opensAt = 0;
     await setH('exams', id, e); await redis('DEL', 'wait:' + id); return {};
   },
-  async deleteExam({ id }) { const ex = await getH('exams', id); await redis('HDEL', 'exams', id); await redis('DEL', 'code:' + id, ...(ex?.problems || []).filter(p => p.tk).map(p => 'tst:' + p.tk)); await clearExam(id); return {}; },
+  async deleteExam({ id }) { const ex = await getH('exams', id); await redis('HDEL', 'exams', id); await redis('DEL', 'code:' + id, ...(await Promise.all((ex?.problems || []).filter(p => p.tk).map(p => tstKeys(p.tk)))).flat()); await clearExam(id); return {}; },
   async clearResults({ id }) { await clearExam(id); return {}; },
   async results({ id }) {
     const [att, res, ans, vio] = [await allH('att:' + id), await allH('res:' + id), await allH('ans:' + id), await allH('vio:' + id)];
@@ -901,7 +932,36 @@ const admin = {
     for (const p of ['att:', 'res:', 'ans:', 'vio:']) await redis('HDEL', p + id, attemptId);
     await redis('HDEL', 'stu:' + id, att.sKey);
     return {};
-  }
+  },
+  async me(_, ctx) { return { admin: ctx.who.admin, name: ctx.who.name, classes: ctx.who.classes || [] }; },
+  // Đổi mật khẩu ngay trên trình duyệt (quản trị hoặc giáo viên tự đổi của mình)
+  async changePassword({ old, neu }, ctx) {
+    need(String(neu || '').length >= 8, 'Mật khẩu mới cần ít nhất 8 ký tự.');
+    if (ctx.who.admin) {
+      const stored = await redis('GET', 'adminpw');
+      need(stored ? checkPw(old, stored) : same(sign(String(old)), sign(password())), 'Mật khẩu hiện tại không đúng.');
+      await redis('SET', 'adminpw', hashPw(neu));
+    } else {
+      const t = await getH('teachers', ctx.who.user); need(checkPw(old, t.pw), 'Mật khẩu hiện tại không đúng.');
+      await setH('teachers', ctx.who.user, { ...t, pw: hashPw(neu) });
+    }
+    return {};
+  },
+  // Quản lý tài khoản giáo viên theo lớp (chỉ quản trị)
+  async listTeachers() {
+    const all = await allH('teachers');
+    return { teachers: Object.entries(all).map(([user, t]) => ({ user, name: t.name, classes: t.classes || [], active: t.active !== false })).sort((a, b) => a.user.localeCompare(b.user)) };
+  },
+  async saveTeacher({ user, name, password: pw, classes, active }) {
+    const u = userKey(user); need(/^[a-z0-9._-]{3,30}$/.test(u) && u !== 'admin', 'Tên đăng nhập 3–30 ký tự (chữ không dấu, số, . _ -), không dùng "admin".');
+    const old = await getH('teachers', u);
+    need(old || String(pw || '').length >= 8, 'Tài khoản mới cần mật khẩu ít nhất 8 ký tự.');
+    need(!pw || String(pw).length >= 8, 'Mật khẩu cần ít nhất 8 ký tự.');
+    const all = await allH('classes'); const cl = [...new Set((classes || []).map(String))].filter(c => all[c]);
+    await setH('teachers', u, { name: String(name || '').trim().slice(0, 60), classes: cl, active: active !== false, pw: pw ? hashPw(pw) : old.pw });
+    return {};
+  },
+  async deleteTeacher({ user }) { await redis('HDEL', 'teachers', userKey(user)); return {}; }
 };
 
 export default async function handler(req, res) {
@@ -917,7 +977,18 @@ export default async function handler(req, res) {
     const ctx = { device, phone: /Android|iPhone|iPod|iPad|Mobile/i.test(req.headers['user-agent'] || ''), ip: String(req.headers['x-forwarded-for'] || 'x').split(',')[0] };
     let fn;
     if (Object.hasOwn(student, action)) fn = student[action];
-    else { need(Object.hasOwn(admin, action), 'Yêu cầu không hợp lệ.'); checkAdmin(body.token); fn = admin[action]; }
+    else {
+      need(Object.hasOwn(admin, action), 'Yêu cầu không hợp lệ.'); ctx.who = await checkAdmin(body.token); fn = admin[action];
+      if (!ctx.who.admin) {
+        need(TEACHER_ACTIONS.has(action), 'Tài khoản giáo viên không có quyền này.', 403);
+        if (EXAM_ACTIONS.has(action)) need(canExam(ctx.who, await getH('exams', String(body.id))), 'Đề này không thuộc lớp của thầy/cô.', 403);
+        if (action === 'saveExam') {
+          const cl = (body.exam?.classes || []).map(String); need(cl.length && cl.every(c => ctx.who.classes.includes(c)), 'Hãy chọn lớp được phân công cho thầy/cô.', 403);
+          if (body.exam.id) need(canExam(ctx.who, await getH('exams', String(body.exam.id))), 'Đề này không thuộc lớp của thầy/cô.', 403);
+        }
+        if (action === 'saveClass' || action === 'saveClassSubjects') need(ctx.who.classes.includes(String(body.cls || '').trim()), 'Lớp này không được phân công cho thầy/cô.', 403);
+      }
+    }
     const out = await fn(body, ctx);
     // Giáo viên vừa thay đổi dữ liệu thì bỏ bản nhớ tạm
     if (Object.hasOwn(admin, action) && /^(save|delete|toggle|startNow)/.test(action)) cache.clear();
