@@ -382,7 +382,7 @@ async function classes() {
 async function results(id) {
   clearInterval(poll);
   const exam = data.exams.find(e => e.id === id);
-  app.innerHTML = `<div class="card"><h2>${esc(exam.title)}</h2><button id="ref">Làm mới</button><select id="pdfCls" style="width:auto"><option value="">Tất cả các lớp</option></select><button id="pdfAll">Lưu PDF bài làm</button><button class="alt" id="exp">Xuất Excel</button>${exam.kind === 'code' ? '<button id="gradeP">Chấm bài chờ chấm</button><button class="alt" id="gradeAll">Chấm lại tất cả (khi đổi bộ test)</button><button class="alt" id="zipCode">📦 Tải code (zip)</button><span class="muted" id="gradeMsg"></span>' : ''}<button class="red" id="clr">Xoá toàn bộ kết quả</button><div id="queue"></div><p class="muted" id="sum"></p><div id="tbl"></div></div>
+  app.innerHTML = `<div class="card"><h2>${esc(exam.title)}</h2><button id="ref">Làm mới</button><select id="pdfCls" style="width:auto"><option value="">Tất cả các lớp</option></select><button id="pdfAll">Lưu PDF bài làm</button><button class="alt" id="exp">Xuất Excel</button>${exam.kind === 'code' ? '<button id="gradeP">Chấm bài chờ chấm</button><button class="alt" id="gradeAll">Chấm lại tất cả (khi đổi bộ test)</button><button class="alt" id="zipCode">📦 Tải code (zip)</button><button id="subList">📋 Danh sách nộp bài</button><button class="alt" id="subRank">🏆 Bảng xếp hạng</button><span class="muted" id="gradeMsg"></span>' : ''}<button class="red" id="clr">Xoá toàn bộ kết quả</button><div id="queue"></div><p class="muted" id="sum"></p><div id="tbl"></div></div>
     <div class="card ${exam.monitor ? '' : 'hide'}"><h3>Màn hình đang thi (ảnh mới sau khoảng 45 giây)</h3><p><button class="alt" id="pgPrev">← Trang trước</button> <b id="pgInfo"></b> <button class="alt" id="pgNext">Trang sau →</button></p><div class="shots" id="shots"></div></div>`;
   let rows = [], busy = false, page = 0;
   const turn = d => guard(async () => { page += d; await refresh(); });
@@ -424,6 +424,7 @@ async function results(id) {
     } finally { busy = false; }
   };
   $('#ref').onclick = guard(refresh);
+  if ($('#subList')) { $('#subList').onclick = guard(() => submissionsPage(id, exam, 'list')); $('#subRank').onclick = guard(() => submissionsPage(id, exam, 'rank')); }
   if ($('#zipCode')) $('#zipCode').onclick = guard(() => zipCode(id, $('#pdfCls').value, rows, exam));
   $('#pdfAll').onclick = guard(async () => {
     const cls = $('#pdfCls').value, given = n => n.split(' ').pop();

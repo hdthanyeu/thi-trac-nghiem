@@ -12,8 +12,30 @@ function logout() {
 }
 let queueTimer;
 
+// ---- Điều hướng: nút Quay lại của trình duyệt không thoát khỏi trang web mà về thao tác trước ----
+let curView = 'home', extra = false, skipPop = 0;
+function setView(v) {
+  if (v !== 'home' && curView === 'home' && !extra) { history.pushState({ view: 1 }, ''); extra = true; }
+  curView = v; if ($('#hb')) $('#hb').hidden = v === 'home' || v === 'exam';
+}
+function note(t) { document.querySelector('.note')?.remove(); const d = document.createElement('div'); d.className = 'note'; d.textContent = t; document.body.append(d); setTimeout(() => d.remove(), 3500); }
+function toHome() { // nút "Trang chủ"
+  store.set('current', null); S = null; $('#htabs')?.remove(); $('#title').textContent = 'Thi trắc nghiệm online';
+  return home();
+}
+history.replaceState({ root: 1 }, ''); history.pushState({ home: 1 }, '');
+addEventListener('popstate', ev => {
+  if (skipPop) { skipPop--; return; }
+  if (ev.state?.root) { history.pushState({ home: 1 }, ''); return; } // đang ở trang chủ: ở lại trang
+  if (curView === 'exam') { history.pushState({ view: 1 }, ''); extra = true; note('Đang làm bài: em dùng nút "Kết thúc bài thi" / "Nộp bài" để thoát.'); return; }
+  extra = false; if (curView !== 'home') toHome();
+});
+$('#hb').onclick = () => toHome();
+
 async function home() {
   clearTimeout(queueTimer); stopReading(); cleanup();
+  if (extra) { extra = false; skipPop++; history.back(); }
+  setView('home');
   const h = me.name ? await api('home', { cls: me.cls }) : { lessons: [], exams: [] };
   const list = m => h.exams.filter(e => e.mode === m).map(e => `
     <div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} ${e.kind === 'code' ? 'bài lập trình' : 'câu'} · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}${e.maxViolations ? ` · Rời màn hình ${e.maxViolations} lần sẽ bị thu bài` : ''}</div>
@@ -114,6 +136,7 @@ const leaveLesson = () => { stopReading(); $('#title').textContent = 'Thi trắc
 
 // Lý thuyết; đọc đủ số phút thì nút luyện tập mới mở (đồng hồ dừng khi rời trang)
 function showLesson(d) {
+  setView('lesson');
   stopReading();
   const { lesson, ticket } = d;
   let left = d.waitLeft, tickCount = 0, busy = false;
@@ -209,6 +232,7 @@ async function start(btn) {
 
 // Phòng chờ: tự vào làm bài khi đến giờ hoặc khi giáo viên bấm bắt đầu
 function waitRoom(d, req, title) {
+  setView('wait');
   clearTimeout(queueTimer);
   document.body.classList.remove('home');
   app.innerHTML = `<div class="card" style="text-align:center"><h2>⏳ Phòng chờ</h2><h3>${esc(title)}</h3><p>${esc(me.name)} — ${esc(me.cls)}</p>
@@ -245,7 +269,7 @@ const ids = () => ({ examId: S.examId, attemptId: S.attemptId, key: S.key });
 const isDone = (q, a) => q.type === 'tf' ? !!a && q.items.every((_, i) => typeof a[i] === 'boolean') : a !== null && a !== undefined && a !== '';
 
 function open_(data) {
-  S = data; submitting = false;
+  S = data; submitting = false; setView(data.mode === 'exam' ? 'exam' : 'practice');
   clearInterval(timer); clearInterval(saver);
   document.body.classList.remove('home');
   const local = store.get('ans:' + S.attemptId);
@@ -292,6 +316,7 @@ function open_(data) {
 }
 
 function resumeGate() {
+  setView('exam');
   app.innerHTML = '<div class="card"><h3>Cần chia sẻ toàn bộ màn hình để tiếp tục</h3><p class="muted">Đồng hồ vẫn đang chạy.</p><button id="share">Chia sẻ màn hình</button><p class="err" id="err"></p></div>';
   $('#share').onclick = async () => {
     try { stream = await askScreen(); document.documentElement.requestFullscreen?.().catch(() => {}); open_(await api('resume', ids())); }
@@ -346,14 +371,15 @@ async function submit() {
 }
 
 function stopStream() { stream?.getTracks().forEach(t => { t.onended = null; t.stop(); }); stream = null; }
-function cleanup() { clearInterval(timer); clearInterval(saver); clearInterval(shooter); $('#timer').textContent = ''; }
+function cleanup() { $('#htabs')?.remove(); clearInterval(timer); clearInterval(saver); clearInterval(shooter); $('#timer').textContent = ''; }
 
 function showResult(r) {
+  setView('result');
   $('#title').textContent = 'Kết quả làm bài'; cleanup(); stopStream(); $('#warn')?.remove(); document.body.classList.remove('home'); if (document.fullscreenElement) document.exitFullscreen();
   const saved = ids();
   if (r.kind === 'code') {
     app.innerHTML = codeResult(r); api('gradeBg', saved).catch(() => {}); codeAfterUI(); // chấm ngầm
-    $('#home').onclick = () => { store.set('current', null); S = null; location.reload(); };
+    $('#home').onclick = () => toHome();
     if ($('#again')) $('#again').onclick = async () => showResult((await api('resume', saved)).result);
     return scrollTo(0, 0);
   }
@@ -361,7 +387,7 @@ function showResult(r) {
   app.innerHTML = `<div class="card"><h2>Đã nộp bài</h2><p>${esc(r.name)} — ${esc(r.cls)}</p>${r.reason === 'violation' ? '<p class="err">Bài bị thu tự động do em rời màn hình thi quá số lần cho phép.</p>' : ''}<div class="score">${r.score}</div><p class="muted">${wait}</p>
     ${!r.review && r.answersPolicy === 'all' ? '<button id="again">Kiểm tra đáp án</button>' : ''}<button class="alt" id="home">Về trang chủ</button></div>` + (r.review ? answerView(r) : '');
   mathify(app);
-  $('#home').onclick = () => { store.set('current', null); S = null; location.reload(); };
+  $('#home').onclick = () => toHome();
   if ($('#again')) $('#again').onclick = async () => showResult((await api('resume', saved)).result);
 }
 

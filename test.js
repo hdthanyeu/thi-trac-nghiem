@@ -387,13 +387,14 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   await call('saveClassSubjects', { token: T, cls: '11B', subjects: ['Tin'] });
   const s3 = await call('start', { examId: mk3.id, name: 'Lê Văn Cường', cls: '11B', device: 'device-m3' }); assert.equal(s3.code, 200, JSON.stringify(s3));
   const i3 = { examId: mk3.id, attemptId: s3.attemptId, key: s3.key };
-  const sp = await call('submitProblem', { ...i3, pi: 0, lang: 'python', code: 'a,b=map(int,input().split())\nprint(a+b)' }); assert.deepEqual(sp.submitted, [0]);
-  assert.notEqual((await call('submitProblem', { ...i3, pi: 0, lang: 'python', code: 'print(0)' })).code, 200, 'không nộp lại bài đã nộp');
-  await call('gradeBg', { ...i3, pi: 0 });
+  const sp = await call('submitProblem', { ...i3, pi: 0, lang: 'python', code: 'print(0)' }); assert.deepEqual(sp.submitted, [0]);
+  const sp2 = await call('submitProblem', { ...i3, pi: 0, lang: 'python', code: 'a,b=map(int,input().split())\nprint(a+b)' }); assert.equal(sp2.code, 200, 'lưu rồi vẫn sửa và lưu lại được');
   assert.deepEqual((await call('resume', i3)).submitted, [0]);
-  const fin3 = await call('submit', { ...i3, answers: [{ lang: 'python', code: 'print(0)' }, { lang: 'python', code: 'print(int(input())**2)' }] });
+  assert.equal((await call('results', { token: T, id: mk3.id })).rows[0].submittedAt || 0, 0, 'lưu bài chưa phải là nộp');
+  const fin3 = await call('submit', { ...i3, answers: [{ lang: 'python', code: 'a,b=map(int,input().split())\nprint(a+b)' }, { lang: 'python', code: 'print(int(input())**2)' }] });
   assert.equal(fin3.result.hidden, true); await call('gradeBg', i3);
-  const rc3 = (await call('results', { token: T, id: mk3.id })).rows[0]; assert.equal(rc3.score, 10, 'bài 1 giữ mã đã nộp (6) + bài 2 (4) = 10');
+  const rc3 = (await call('results', { token: T, id: mk3.id })).rows[0]; assert.equal(rc3.score, 10, 'bài 1 (6) + bài 2 (4) = 10');
+  assert.notEqual((await call('submitProblem', { ...i3, pi: 0, lang: 'python', code: 'print(0)' })).code, 200, 'đã kết thúc thì không lưu nữa');
   await call('deleteExam', { token: T, id: mk3.id }).catch(() => {});
   // Xem lại bài, xem code của bạn, nộp lại sau khi hết giờ
   const mk4 = await call('saveExam', { token: T, exam: { kind: 'code', title: 'Chia sẻ', subject: 'Tin', open: true, lobby: false, classes: ['11B', '12A1'], duration: 30, monitor: false, shareCode: true, allowRedo: true, problems: [
@@ -425,6 +426,11 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   assert.ok(!('fails' in (await call('board', i5)).mine.detail[0]), 'không cho xem test thì không lộ test');
   await call('saveExam', { token: T, exam: { ...(await call('getExam', { token: T, id: mk5.id })).exam, publish: false } });
   assert.equal((await call('board', i5)).published, false);
+  const bd2 = await call('saveExam', { token: T, exam: { ...(await call('getExam', { token: T, id: mk5.id })).exam, publish: true, showTests: true } });
+  const sb = await call('board', i5); assert.equal(sb.subs.length, 1); assert.equal(sb.subs[0].v, 'WA'); assert.equal(sb.subs[0].score, 5); assert.equal(sb.subs[0].max, 10);
+  const sd = await call('subDetail', { ...i5, target: s5.attemptId, pi: 0 }); assert.ok(sd.code.includes('n*n')); assert.equal(sd.fails[0].k, 2);
+  const tsub = await call('submissions', { token: T, id: mk5.id }); assert.equal(tsub.rows.length, 1);
+  assert.notEqual((await call('subDetail', { ...i5, target: 'khongco', pi: 0 })).code, 200, 'xem code bạn khi chưa cho phép');
   // Đề ôn tập lập trình: nộp nhiều lần, chấm ngay
   const mk6 = await call('saveExam', { token: T, exam: { kind: 'code', mode: 'practice', title: 'Ôn tập code', subject: 'Tin', open: true, classes: [], duration: 30, showTests: true, problems: [
     { title: 'A', statement: 'x', points: 10, tests: [{ in: '3\n', out: '9\n' }] }] } });

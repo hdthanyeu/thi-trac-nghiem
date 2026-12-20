@@ -94,7 +94,8 @@ async function finish(exam, att, answers, reason, now = false) {
   if (isCode(exam)) {
     // Học sinh bấm nộp thì chấm ngay; thu bài tự động/hết giờ thì để "chờ chấm", chấm sau khi có người xem kết quả
     const clean = cleanCode(exam, final), ps = await getH('ps:' + exam.id, att.id) || {}, pre = {};
-    for (const [i, x] of Object.entries(ps)) if (exam.problems[i]) { clean[i] = { lang: x.lang, code: x.code }; if (x.g) pre[i] = x.g; }
+    // Bài học sinh đã "lưu" mà lúc nộp máy lại trống (mất mạng...) thì lấy bản đã lưu
+    for (const [i, x] of Object.entries(ps)) if (exam.problems[i] && !clean[i]?.code?.trim()) clean[i] = { lang: x.lang, code: x.code };
     // Chấm ngầm: nộp xong là thu bài ngay, bài được chấm sau khi học sinh đã rời trang
     let g = null;
     if (now) { try { g = await gradeCode(exam, clean, pre); } catch (e) { if (reason !== 'violation') throw e; } }
@@ -147,6 +148,19 @@ async function failTests(exam, detail) {
   });
 }
 const publicDetail = (d, fails) => d.map((x, i) => ({ title: x.title, lang: x.lang, passed: x.passed, total: x.total, tests: x.tests.map(t => ({ v: t.v, t: t.t })), ...(fails ? { compile: x.compile, fails: fails[i] } : {}) }));
+// Danh sách nộp bài kiểu bảng chấm: mỗi dòng là một bài của một học sinh
+const VPRI = ['CE', 'RE', 'TLE', 'MLE', 'ERR', 'WA'];
+function subRows(exam, att, res) {
+  return exam.problems.map((p, i) => {
+    const d = res.detail?.[i], a = res.answers?.[i];
+    if (!a?.code?.trim()) return null;
+    const ts = d?.tests || [], sum = exam.scoring === 'sum', pts = sum ? (p.points || 10) : 100;
+    const v = res.pending || !d ? 'PENDING' : d.compile ? 'CE' : d.total && d.passed === d.total ? 'AC' : VPRI.find(x => ts.some(t => t.v === x)) || 'WA';
+    return { aid: att.id, pi: i, name: att.name, cls: att.cls, at: res.gradedAt || res.at, title: p.title, lang: a.lang || d?.lang || '', v,
+      ms: Math.round(Math.max(0, ...ts.map(t => Number(t.t) || 0)) * 1000), mb: +(Math.max(0, ...ts.map(t => t.m || 0)) / 1024).toFixed(1),
+      score: d?.weight ? +(pts * d.earned / d.weight).toFixed(2) : 0, max: pts, passed: d?.passed ?? 0, total: d?.total ?? 0 };
+  }).filter(Boolean);
+}
 const codeMax = e => +e.problems.reduce((s, p) => s + (p.points || 1), 0).toFixed(3);
 
 // Kiểm tra họ tên, lớp (và mã nếu trùng tên) theo danh sách giáo viên nhập
@@ -487,6 +501,18 @@ const student = {
   },
 
   // Bảng "Kết quả làm bài": danh sách học sinh, số bài, điểm, số test đúng/sai, giờ chấm (khi giáo viên công bố)
+  // Chi tiết một bài nộp (mã nguồn): của mình, hoặc của bạn khi giáo viên cho xem code sau giờ thi
+  async subDetail(b) {
+    const { att, exam } = await getAttempt(b), mine = await getH('res:' + exam.id, att.id);
+    need(isCode(exam) && mine && exam.publish === true, 'Chưa xem được.');
+    const own = !b.target || b.target === att.id;
+    if (!own) need(exam.shareCode === true && await examEnded(exam), 'Giáo viên chưa cho xem code của các bạn.');
+    const t = own ? att : await getH('att:' + exam.id, String(b.target)), r = own ? mine : t && await getH('res:' + exam.id, t.id), i = Number(b.pi);
+    need(r && !r.pending && r.detail?.[i], 'Bài này chưa được chấm.');
+    const row = subRows(exam, t, r).find(x => x.pi === i); need(row, 'Bài này bỏ trống.');
+    const showT = own && exam.showTests === true;
+    return { ...row, code: r.answers[i].code, tests: r.detail[i].tests.map(x => ({ v: x.v, t: x.t })), compile: showT ? r.detail[i].compile : '', fails: showT ? (await failTests(exam, r.detail))[i] : undefined };
+  },
   async board(b) {
     const { att, exam } = await getAttempt(b), mine = await getH('res:' + exam.id, att.id);
     need(isCode(exam) && mine, 'Em chưa nộp bài.');
@@ -498,19 +524,19 @@ const student = {
       const ok = r.detail.reduce((x, d) => x + d.passed, 0), all = r.detail.reduce((x, d) => x + d.total, 0);
       return { ...base, done: (r.answers || []).filter(x => x?.code?.trim()).length, score: r.score, ok, bad: all - ok, at: r.gradedAt || r.at };
     }).sort((x, y) => (y.score ?? -1) - (x.score ?? -1) || x.name.localeCompare(y.name, 'vi'));
-    const showTests = exam.showTests === true;
-    return { published: true, showTests, max: exam.scoring === 'sum' ? codeMax(exam) : 10, rows, mineId: att.id,
+    const showTests = exam.showTests === true, share = exam.shareCode === true && await examEnded(exam);
+    const subs = Object.values(atts).filter(a => ress[a.id]).flatMap(a => subRows(exam, a, ress[a.id])).sort((x, y) => y.at - x.at);
+    return { published: true, subs, share, showTests, max: exam.scoring === 'sum' ? codeMax(exam) : 10, rows, mineId: att.id,
       mine: mine.pending || !mine.detail ? null : { score: mine.score, detail: publicDetail(mine.detail, showTests ? await failTests(exam, mine.detail) : null) } };
   },
 
-  // Nộp riêng từng bài trong đề nhiều bài: khoá bài đó lại, rồi chọn bài tiếp theo
+  // "Lưu bài": đánh dấu đã làm xong một bài, vẫn sửa được; chỉ khi kết thúc bài thi các bài mới được nộp và chấm
   async submitProblem(b) {
     const { att, exam } = await getAttempt(b), pi = Number(b.pi);
     need(isCode(exam) && exam.problems[pi], 'Không có bài này.');
     need(!(await getH('res:' + exam.id, att.id)), 'Em đã nộp bài rồi.');
     need(!att.deadline || Date.now() <= att.deadline + 30000, 'Đã hết giờ.');
     const ps = await getH('ps:' + exam.id, att.id) || {};
-    need(!ps[pi], 'Em đã nộp bài này rồi.');
     const a = cleanCode(exam, { [pi]: { lang: b.lang, code: String(b.code || '') } })[pi];
     need(a?.code.trim(), 'Em chưa viết chương trình cho bài này.');
     ps[pi] = { ...a, at: Date.now() };
@@ -524,13 +550,6 @@ const student = {
     if (!isCode(exam)) return {};
     const res = await getH('res:' + exam.id, att.id);
     if (res) { if (res.pending) await regradeCode(exam, att, res); return {}; }
-    const pi = Number(b.pi), ps = await getH('ps:' + exam.id, att.id) || {};
-    if (ps[pi] && !ps[pi].g) {
-      const p = exam.problems[pi], tests = await testsOf(exam.id);
-      ps[pi].g = await judged(cfg => gradeProblem(cfg, { ...p, tests: tests[p.id] || [] }, ps[pi].lang, ps[pi].code));
-      const now = await getH('ps:' + exam.id, att.id) || {};
-      if (now[pi]) { now[pi].g = ps[pi].g; await setH('ps:' + exam.id, att.id, now); }
-    }
     return {};
   },
 
@@ -790,6 +809,11 @@ const admin = {
     return { waiting: waiting(exam), opensAt: exam.opensAt || 0, queue, rows: Object.values(att).map(a => ({ reason: res[a.id]?.reason || '', phone: !!a.phone, id: a.id, name: a.name, cls: a.cls, code: a.code, device: a.device.slice(0, 8),
       pending: !!res[a.id]?.pending, ok: res[a.id]?.detail?.reduce((x, d) => x + d.passed, 0) ?? null, bad: res[a.id]?.detail?.reduce((x, d) => x + d.total - d.passed, 0) ?? null, gradedAt: res[a.id]?.gradedAt || 0, startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, edited: !!res[a.id]?.edited, violations: vio[a.id] || 0,
       answered: (ans[a.id] || res[a.id]?.answers || []).filter(x => x !== null && x !== '').length, total: a.layout.length })) };
+  },
+  async submissions({ id }) {
+    const exam = await getH('exams', id); need(isCode(exam), 'Không phải đề lập trình.');
+    const [att, res] = [await allH('att:' + id), await allH('res:' + id)];
+    return { rows: Object.values(att).filter(a => res[a.id]).flatMap(a => subRows(exam, a, res[a.id]).map(r => ({ ...r, code: a.code }))).sort((x, y) => y.at - x.at) };
   },
   async papers({ id, attemptIds }) {
     const exam = await getH('exams', id); need(exam, 'Không có đề.');

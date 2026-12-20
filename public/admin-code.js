@@ -347,6 +347,25 @@ async function gradeLoop(id, all, say) {
   }
 }
 
+// Danh sách nộp bài / bảng xếp hạng kiểu bảng chấm; bấm "Xem chi tiết" để xem mã nguồn
+async function submissionsPage(id, exam, tab) {
+  clearInterval(poll);
+  const [sub, res, ge] = await Promise.all([call('submissions', { id }), call('results', { id }), call('getExam', { id })]);
+  exam = ge.exam;
+  const max = exam.scoring === 'sum' ? +exam.problems.reduce((a, p) => a + (Number(p.points) || 10), 0).toFixed(2) : 10;
+  const by = {}; sub.rows.forEach(r => (by[r.aid] ||= []).push(r));
+  const rank = res.rows.filter(r => r.submittedAt).map(r => ({ id: r.id, name: r.name, cls: r.cls, total: exam.problems.length, done: (by[r.id] || []).length, score: r.pending ? null : r.score, pending: r.pending, ok: r.ok ?? 0, bad: r.bad ?? 0, at: r.gradedAt || r.submittedAt }));
+  app.innerHTML = `<button class="alt" id="back">← Kết quả</button> <button id="t1" class="${tab === 'list' ? '' : 'alt'}">📋 Danh sách nộp bài (${sub.rows.length})</button> <button id="t2" class="${tab === 'rank' ? '' : 'alt'}">🏆 Bảng xếp hạng</button> <button class="alt" id="rf">Làm mới</button>
+    <h2>${esc(exam.title)}</h2><div id="subbox"></div>`;
+  $('#back').onclick = guard(() => results(id)); $('#t1').onclick = guard(() => submissionsPage(id, exam, 'list')); $('#t2').onclick = guard(() => submissionsPage(id, exam, 'rank')); $('#rf').onclick = guard(() => submissionsPage(id, exam, tab));
+  if (tab === 'rank') return rankList($('#subbox'), rank, max);
+  subList($('#subbox'), sub.rows, { onOpen: async r => {
+    const d = await call('papers', { id, attemptIds: [r.aid] }), p = d.papers[0], q = p?.problems[r.pi];
+    if (!q) return alert('Không đọc được bài nộp.');
+    subDetail({ ...r, code: q.code, tests: q.tests || [], compile: q.compile || '' });
+  } });
+}
+
 // Xuất code của học sinh thành tệp zip: Lớp / Họ tên_mã / BaiN_tên.cpp|py, kèm bảng điểm ketqua.csv
 async function zipCode(id, cls, rows, exam) {
   const list = rows.filter(r => r.submittedAt && (!cls || r.cls === cls));
