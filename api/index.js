@@ -123,7 +123,15 @@ async function judged(f) {
   try { return await f(await judgeCfg()); }
   catch (e) { if (e instanceof JudgeError) throw new Fail(e.message, 503); throw e; }
 }
-const testsOf = id => cached('ct:' + id, async () => JSON.parse(await redis('GET', 'code:' + id) || '{}'));
+// Bộ test mỗi bài lưu riêng (khoá tst:<tk>) để không vướng giới hạn kích thước; đề cũ vẫn đọc từ code:<id>
+async function loadTests(id, exam) {
+  const legacy = exam.problems.some(p => !p.tk) ? JSON.parse(await redis('GET', 'code:' + id) || '{}') : {};
+  const out = {};
+  await Promise.all(exam.problems.map(async p => { out[p.id] = p.tk ? JSON.parse(await redis('GET', 'tst:' + p.tk) || '[]') : legacy[p.id] || []; }));
+  return out;
+}
+const testsOf = id => cached('ct:' + id, async () => loadTests(id, await getH('exams', id)));
+const cleanTests = (list, num) => (Array.isArray(list) ? list : []).slice(0, 100).map(t => ({ in: String(t.in ?? '').replace(/\r/g, ''), out: String(t.out ?? '').replace(/\r/g, ''), w: num(t.w, 1, 0, 100) || 1 }));
 const codeLayout = e => e.problems.map((_, i) => ({ qi: i, order: [] }));
 const publicProblems = e => e.problems.map(p => ({ id: p.id, title: p.title, statement: p.statement, html: p.html, pages: p.pages, fileIn: p.fileIn, fileOut: p.fileOut, samples: p.samples, langs: p.langs, timeLimit: p.timeLimit, memLimit: p.memLimit }));
 const cleanCode = (e, answers) => e.problems.map((p, i) => {
@@ -602,24 +610,26 @@ async function saveCodeExam(e) {
   need(Array.isArray(e.problems) && e.problems.length && e.problems.length <= 10, 'Đề cần từ 1 đến 10 bài lập trình.');
   const old = e.id ? await getH('exams', e.id) : null;
   const num = (v, d, lo, hi) => { const n = Number(v); return v !== '' && v != null && n >= lo ? Math.min(n, hi) : d; };
-  const tests = {};
-  let bytes = 0;
-  const problems = e.problems.map((p, i) => {
+  const keys = [];
+  const problems = await Promise.all(e.problems.map(async (p, i) => {
     const pages = /^[\w-]{8,30}$/.test(p.docKey || '') ? Math.min(12, Math.max(0, Math.floor(Number(p.pages) || 0))) : 0;
     const html = !pages && typeof p.html === 'string' ? p.html.slice(0, 460000) : '';
     need(String(p.title || '').trim() && (String(p.statement || '').trim() || pages || html), 'Bài ' + (i + 1) + ' thiếu tên hoặc đề bài.');
     const id = /^[\w-]{3,20}$/.test(p.id || '') ? p.id : randomUUID().slice(0, 8);
-    const list = (Array.isArray(p.tests) ? p.tests : []).slice(0, 60).map(t => ({ in: String(t.in ?? '').replace(/\r/g, ''), out: String(t.out ?? '').replace(/\r/g, ''), w: num(t.w, 1, 0, 100) || 1 }));
-    need(list.length, 'Bài ' + (i + 1) + ' chưa có bộ test.');
-    list.forEach(t => bytes += t.in.length + t.out.length);
-    tests[id] = list;
+    // Bộ test đã được tải lên trước bằng putTests (khoá tk); nếu gửi kèm trực tiếp thì lưu luôn tại đây
+    let tk = /^[\w-]{8,30}$/.test(p.tk || '') ? p.tk : '';
+    if (!tk) {
+      const list = cleanTests(p.tests, num); need(list.length, 'Bài ' + (i + 1) + ' chưa có bộ test.');
+      const raw = JSON.stringify(list); need(raw.length < 950000, 'Bài ' + (i + 1) + ' có bộ test quá lớn (hơn 900 KB). Hãy bớt dữ liệu hoặc số test.');
+      tk = randomUUID().replace(/-/g, '').slice(0, 16); await redis('SET', 'tst:' + tk, raw);
+    } else need(await redis('GET', 'tst:' + tk), 'Bài ' + (i + 1) + ': bộ test chưa được tải lên, hãy thử lưu lại.');
+    keys.push(tk);
     const langs = ['python', 'cpp'].filter(l => (p.langs || []).includes(l));
-    return { id, title: String(p.title).trim().slice(0, 150), statement: String(p.statement || '').slice(0, 20000), ...(pages ? { docKey: p.docKey, pages } : {}), ...(html ? { html } : {}), langs: langs.length ? langs : ['python', 'cpp'],
+    return { id, tk, title: String(p.title).trim().slice(0, 150), statement: String(p.statement || '').slice(0, 20000), ...(pages ? { docKey: p.docKey, pages } : {}), ...(html ? { html } : {}), langs: langs.length ? langs : ['python', 'cpp'],
       samples: (Array.isArray(p.samples) ? p.samples : []).slice(0, 5).map(x => ({ in: String(x.in ?? '').slice(0, 2000), out: String(x.out ?? '').slice(0, 2000) })),
       ...fileNames(p),
       timeLimit: num(p.timeLimit, 2, .1, 10), memLimit: num(p.memLimit, 256, 16, 512), points: num(p.points, 10, 0, 1000) || 10, cmp: p.cmp === 'tokens' ? 'tokens' : 'lines' };
-  });
-  need(bytes < 700000, 'Bộ test quá lớn (tổng hơn 700 KB). Hãy bớt dữ liệu hoặc số test.');
+  }));
   const count = v => v === '' || v == null || !(Number(v) >= 0) ? null : Math.floor(Number(v));
   const out = { id: old?.id || randomUUID().slice(0, 8), createdAt: old?.createdAt || Date.now(), kind: 'code',
     title: String(e.title).trim(), subject: String(e.subject || ''), ...groupOf(e), mode: e.mode === 'practice' ? 'practice' : 'exam',
@@ -628,11 +638,13 @@ async function saveCodeExam(e) {
     maxViolations: count(e.maxViolations) ?? 2, problems, questions: [], images: {}, points: { mc: 0, tf: 0, sa: 0 }, pick: {} };
   out.hold = lobbyOn(out) && (out.open && !old?.open ? true : !!old?.hold);
   if (out.open && !old?.open && out.opensAt && out.opensAt < Date.now() - 12 * 3600000) out.opensAt = 0;
-  await redis('SET', 'code:' + out.id, JSON.stringify(tests));
   await setH('exams', out.id, out);
   // Xoá trang ảnh của đề cũ nếu đã thay bằng tệp khác
   const keep = new Set(problems.map(p => p.docKey).filter(Boolean)), drop = [];
   for (const op of old?.problems || []) if (op.docKey && !keep.has(op.docKey)) for (let n = 0; n < (op.pages || 0); n++) drop.push('docp:' + op.docKey + ':' + n);
+  // Xoá bộ test cũ không còn dùng
+  for (const op of old?.problems || []) if (op.tk && !keys.includes(op.tk)) drop.push('tst:' + op.tk);
+  if (old && old.problems.some(p => !p.tk)) drop.push('code:' + out.id);
   if (drop.length) await redis('DEL', ...drop);
   return { id: out.id };
 }
@@ -700,7 +712,7 @@ const admin = {
   },
   async getExam({ id }) {
     const exam = await getH('exams', id);
-    if (exam && isCode(exam)) { const t = JSON.parse(await redis('GET', 'code:' + id) || '{}'); exam.problems = exam.problems.map(p => ({ ...p, tests: t[p.id] || [] })); }
+    if (exam && isCode(exam)) { const t = await loadTests(id, exam); exam.problems = exam.problems.map(p => ({ ...p, tests: t[p.id] || [] })); }
     return { exam };
   },
   async getJudge() { const c = await judgeCfg(); return { url: c.url, hasKey: !!c.key }; },
@@ -735,6 +747,15 @@ const admin = {
     for (const s of list) { need(!seen.has(norm(s.code)), 'Trùng mã học sinh: ' + s.code); seen.add(norm(s.code)); }
     await setH('classes', cls, list);
     return { count: list.length };
+  },
+  // Tải bộ test của MỘT bài lên trước khi lưu đề (mỗi bài một yêu cầu nhỏ, tránh quá giới hạn dung lượng)
+  async putTests({ key, tests }) {
+    need(/^[\w-]{8,30}$/.test(key || ''), 'Khoá bộ test không hợp lệ.');
+    const list = cleanTests(tests, (v, d, lo, hi) => { const n = Number(v); return v !== '' && v != null && n >= lo ? Math.min(n, hi) : d; });
+    need(list.length, 'Bộ test trống.');
+    const raw = JSON.stringify(list); need(raw.length < 950000, 'Bộ test của bài này quá lớn (hơn 900 KB). Hãy bớt dữ liệu hoặc số test.');
+    await redis('SET', 'tst:' + key, raw);
+    return { n: list.length };
   },
   async uploadPage({ key, n, data }) {
     need(/^[\w-]{8,30}$/.test(key || '') && Number.isInteger(n) && n >= 0 && n < 12, 'Trang không hợp lệ.');
@@ -797,7 +818,7 @@ const admin = {
     e.hold = false; if (e.opensAt > Date.now()) e.opensAt = 0;
     await setH('exams', id, e); await redis('DEL', 'wait:' + id); return {};
   },
-  async deleteExam({ id }) { await redis('HDEL', 'exams', id); await redis('DEL', 'code:' + id); await clearExam(id); return {}; },
+  async deleteExam({ id }) { const ex = await getH('exams', id); await redis('HDEL', 'exams', id); await redis('DEL', 'code:' + id, ...(ex?.problems || []).filter(p => p.tk).map(p => 'tst:' + p.tk)); await clearExam(id); return {}; },
   async clearResults({ id }) { await clearExam(id); return {}; },
   async results({ id }) {
     const [att, res, ans, vio] = [await allH('att:' + id), await allH('res:' + id), await allH('ans:' + id), await allH('vio:' + id)];

@@ -431,6 +431,17 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   const sd = await call('subDetail', { ...i5, target: s5.attemptId, pi: 0 }); assert.ok(sd.code.includes('n*n')); assert.equal(sd.fails[0].k, 2);
   const tsub = await call('submissions', { token: T, id: mk5.id }); assert.equal(tsub.rows.length, 1);
   assert.notEqual((await call('subDetail', { ...i5, target: 'khongco', pi: 0 })).code, 200, 'xem code bạn khi chưa cho phép');
+  // Đề 5 bài, mỗi bài bộ test hàng trăm KB: tải riêng từng bài rồi lưu đề
+  const big = Array.from({ length: 20 }, (_, k) => ({ in: String(k + 1) + '\n' + 'x'.repeat(12000) + '\n', out: String((k + 1) ** 2) + '\n' }));
+  const pr5 = [];
+  for (let i = 0; i < 5; i++) {
+    const key = 'bigkey' + i + 'abcd', up5 = await call('putTests', { token: T, key, tests: big }); assert.equal(up5.code, 200, JSON.stringify(up5).slice(0, 120));
+    pr5.push({ title: 'Bài ' + (i + 1), statement: 'đề', points: 2, tk: key });
+  }
+  const mk7 = await call('saveExam', { token: T, exam: { kind: 'code', title: 'Năm bài', subject: 'Tin', open: true, classes: [], duration: 30, problems: pr5 } }); assert.ok(mk7.id, JSON.stringify(mk7).slice(0, 200));
+  const g7 = await call('getExam', { token: T, id: mk7.id }); assert.equal(g7.exam.problems.length, 5); assert.equal(g7.exam.problems[4].tests.length, 20);
+  assert.notEqual((await call('putTests', { token: T, key: 'toolargekey1', tests: Array.from({ length: 100 }, () => ({ in: 'x'.repeat(12000), out: '1' })) })).code, 200, 'một bài quá lớn thì báo');
+  assert.notEqual((await call('saveExam', { token: T, exam: { kind: 'code', title: 'Lỗi', subject: 'Tin', problems: [{ title: 'A', statement: 'x', tk: 'chuatailen123' }] } })).code, 200, 'khoá test chưa tải lên thì báo');
   // Đề ôn tập lập trình: nộp nhiều lần, chấm ngay
   const mk6 = await call('saveExam', { token: T, exam: { kind: 'code', mode: 'practice', title: 'Ôn tập code', subject: 'Tin', open: true, classes: [], duration: 30, showTests: true, problems: [
     { title: 'A', statement: 'x', points: 10, tests: [{ in: '3\n', out: '9\n' }] }] } });

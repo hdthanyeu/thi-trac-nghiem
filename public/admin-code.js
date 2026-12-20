@@ -157,7 +157,8 @@ async function readStatement(file) {
 function editCode(e) {
   clearInterval(poll);
   const x = e || { kind: 'code', duration: 45, classes: [], monitor: true, lobby: true, maxViolations: 2, problems: [] };
-  const problems = (x.problems || []).map(p => ({ ...p, tests: (p.tests || []).map(t => ({ ...t })), samples: (p.samples || []).map(s => ({ ...s })) }));
+  const sig = ts => JSON.stringify((ts || []).map(t => [t.in, t.out, t.w]));
+  const problems = (x.problems || []).map(p => ({ ...p, _sig: p.tk ? sig(p.tests) : '', tests: (p.tests || []).map(t => ({ ...t })), samples: (p.samples || []).map(s => ({ ...s })) }));
   if (!problems.length) problems.push(newProblem());
   // Đề cũ chấm theo thang 10 với trọng số: đổi sang điểm thật, tổng vẫn là 10
   if (x.id && x.scoring !== 'sum') { const sum = problems.reduce((a, p) => a + (Number(p.points) || 1), 0) || 1; problems.forEach(p => p.points = +(10 * (Number(p.points) || 1) / sum).toFixed(2)); x.scoring = 'sum'; }
@@ -285,8 +286,20 @@ function editCode(e) {
       const exam = { id: x.id, kind: 'code', program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value,
         opensAt: time('#opensAt'), closesAt: time('#closesAt'), monitor: $('#monitor').checked, shareCode: $('#shareCode').checked, allowRedo: $('#allowRedo').checked, publish: $('#publish').checked, showTests: $('#showTests').checked, mode: $('#mode').value, lobby: x.lobby !== false, open: !!x.open,
         classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), problems };
-      if (JSON.stringify(exam).length > 900000) return alert('Bộ test quá lớn. Hãy bớt dữ liệu hoặc số test.');
-      await call('saveExam', { exam }); await home();
+      // Mỗi bài tải bộ test lên riêng (chỉ bài nào có thay đổi), rồi mới lưu đề nên không bị giới hạn dung lượng
+      const btn = $('#save'); const label = btn?.textContent;
+      for (let i = 0; i < problems.length; i++) {
+        const p = problems[i];
+        if (p.tk && p._sig === sig(p.tests)) continue;
+        if (btn) btn.textContent = `Đang tải bộ test bài ${i + 1}/${problems.length}…`;
+        const key = 'k' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-5);
+        await call('putTests', { key, tests: p.tests.map(t => ({ in: t.in, out: t.out, w: t.w })) }).catch(e => { if (btn) btn.textContent = label; throw new Error(`Bài ${i + 1}: ${e.message}`); });
+        p.tk = key; p._sig = sig(p.tests);
+      }
+      const slim = { ...exam, problems: problems.map(({ tests, _sig, ...p }) => p) };
+      if (JSON.stringify(slim).length > 4000000) { if (btn) btn.textContent = label; return alert('Phần đề bài (Word/hình) quá lớn, hãy bớt tệp hoặc bỏ tick "Giữ nguyên định dạng".'); }
+      try { await call('saveExam', { exam: slim }); } finally { if (btn) btn.textContent = label; }
+      await home();
     });
   };
   draw();
