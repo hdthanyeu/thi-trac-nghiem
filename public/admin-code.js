@@ -300,6 +300,7 @@ function editCode(e) {
         for (const t of todo) {
           show(`Đang nén bộ test bài ${t.i + 1}…`);
           const tests = t.p.tests.slice(0, 100).map(q => ({ in: String(q.in).replace(/\r/g, ''), out: String(q.out).replace(/\r/g, ''), w: q.w }));
+          t.tmeta = tests.map(q => [q.in.split('\n').filter(Boolean).length, q.out.split('\n').filter(Boolean).length, Number(q.w) || 1]);
           t.key = 'k' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-5);
           const b64 = await gzipB64(tests);
           if (b64 == null) { t.plain = tests; continue; }
@@ -311,7 +312,7 @@ function editCode(e) {
         await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, async () => { while (next < jobs.length) { const j = jobs[next++]; await call('putTestPart', { key: j.t.key, i: j.n, data: j.data }).catch(e => { throw new Error(`Bài ${j.t.i + 1}: ${e.message}`); }); sent += j.data.length; show(`Đang tải ${mb(sent)}/${mb(total)} MB…`); } }));
         for (const t of todo) {
           show(`Đang xác nhận bài ${t.i + 1}…`);
-          const r = t.plain ? await call('putTests', { key: t.key, tests: t.plain }) : await call('commitTests', { key: t.key, n: t.n });
+          const r = t.plain ? await call('putTests', { key: t.key, tests: t.plain }) : await call('commitTests', { key: t.key, n: t.n, tmeta: t.tmeta });
           t.p.tk = t.key; t.p.tmeta = r.tmeta; t.p._sig = sig(t.p.tests);
         }
       } catch (e) { show(label); throw e; }

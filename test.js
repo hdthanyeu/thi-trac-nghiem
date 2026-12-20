@@ -557,7 +557,7 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   const b64 = gzipSync(JSON.stringify(big)).toString('base64'); assert.ok(b64.length > 1000000, 'lớn hơn 1 MB sau khi nén');
   const A3 = (await call('login', { password: 'matkhauthu1' })).token, n = Math.ceil(b64.length / 700000);
   await Promise.all(Array.from({ length: n }, (_, i) => call('putTestPart', { token: A3, key: 'bigkey001', i, data: b64.slice(i * 700000, (i + 1) * 700000) })));
-  const cm = await call('commitTests', { token: A3, key: 'bigkey001', n }); assert.equal(cm.code, 200); assert.equal(cm.tmeta.length, 30);
+  const cm = await call('commitTests', { token: A3, key: 'bigkey001', n, tmeta: big.map(q => [1, 1, 1]) }); assert.equal(cm.code, 200); assert.equal(cm.tmeta.length, 30);
   const mkB = await call('saveExam', { token: A3, exam: { kind: 'code', title: 'Test lớn', classes: ['TA1'], duration: 10, problems: [{ title: 'A', statement: 'đề', tk: 'bigkey001', tmeta: cm.tmeta, langs: ['python'] }] } });
   assert.equal(mkB.code, 200, JSON.stringify(mkB));
   const gt = await call('getTests', { token: A3, id: mkB.id, pid: (await call('getExam', { token: A3, id: mkB.id })).exam.problems[0].id }); assert.equal(gt.tests.length, 30); assert.equal(gt.tests[29].out, '29');

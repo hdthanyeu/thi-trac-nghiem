@@ -142,7 +142,7 @@ async function judged(f) {
 const packT = list => 'gz:' + gzipSync(JSON.stringify(list), { level: 6 }).toString('base64');
 const unpackT = raw => !raw ? [] : raw.startsWith('gz:') ? JSON.parse(gunzipSync(Buffer.from(raw.slice(3), 'base64')).toString()) : JSON.parse(raw);
 // Bộ test rất lớn được cắt thành nhiều mảnh: tst:<tk> = "gzn:<số mảnh>", mảnh nằm ở tst:<tk>:<i>
-const readT = async tk => { const raw = await redis('GET', 'tst:' + tk); if (!raw?.startsWith('gzn:')) return unpackT(raw); const n = Number(raw.slice(4)); return unpackT('gz:' + (await redis('MGET', ...Array.from({ length: n }, (_, i) => 'tst:' + tk + ':' + i))).join('')); };
+const readT = async tk => { const raw = await redis('GET', 'tst:' + tk); if (!raw?.startsWith('gzn:')) return unpackT(raw); const n = Number(raw.slice(4)); let b = ''; for (let i = 0; i < n; i += 4) b += (await redis('MGET', ...Array.from({ length: Math.min(4, n - i) }, (_, k) => 'tst:' + tk + ':' + (i + k)))).join(''); return unpackT('gz:' + b); };
 const tstKeys = async tk => { const raw = await redis('GET', 'tst:' + tk); return ['tst:' + tk, ...(raw?.startsWith('gzn:') ? Array.from({ length: Number(raw.slice(4)) }, (_, i) => 'tst:' + tk + ':' + i) : [])]; };
 const testsFor = (exam, p) => cached('ct:' + (p.tk || exam.id + ':' + p.id), async () => p.tk ? readT(p.tk) : (JSON.parse(await redis('GET', 'code:' + exam.id) || '{}')[p.id] || []));
 const metaOf = list => list.map(t => [String(t.in).split('\n').filter(Boolean).length, String(t.out).split('\n').filter(Boolean).length, t.w ?? 1]);
@@ -786,14 +786,12 @@ const admin = {
     need(/^[\w-]{8,30}$/.test(key || '') && Number.isInteger(i) && i >= 0 && i < 60 && typeof data === 'string' && data.length <= 900000 && /^[A-Za-z0-9+/=]*$/.test(data), 'Mảnh dữ liệu không hợp lệ.');
     await redis('SET', 'tst:' + key + ':' + i, data); return {};
   },
-  async commitTests({ key, n }) {
+  async commitTests({ key, n, tmeta }) {
     need(/^[\w-]{8,30}$/.test(key || '') && Number.isInteger(n) && n >= 1 && n <= 60, 'Yêu cầu không hợp lệ.');
-    const parts = await redis('MGET', ...Array.from({ length: n }, (_, i) => 'tst:' + key + ':' + i)); need(parts.every(Boolean), 'Thiếu mảnh dữ liệu, hãy thử lại.');
-    let list; try { list = JSON.parse(gunzipSync(Buffer.from(parts.join(''), 'base64'), { maxOutputLength: 150e6 }).toString()); } catch { throw new Fail('Dữ liệu test bị lỗi hoặc quá lớn.'); }
-    need(Array.isArray(list) && list.length && list.length <= 100, 'Mỗi bài cần từ 1 đến 100 test.');
-    list = list.map(t => ({ in: String(t.in ?? ''), out: String(t.out ?? ''), w: Number(t.w) > 0 ? Math.min(Number(t.w), 100) : 1 }));
+    need(Array.isArray(tmeta) && tmeta.length >= 1 && tmeta.length <= 100, 'Mỗi bài cần từ 1 đến 100 test.');
+    const ends = await redis('MGET', 'tst:' + key + ':0', 'tst:' + key + ':' + (n - 1)); need(ends.every(Boolean), 'Thiếu mảnh dữ liệu, hãy thử lại.');
     await redis('SET', 'tst:' + key, 'gzn:' + n);
-    return { n: list.length, tmeta: metaOf(list) };
+    return { n: tmeta.length, tmeta: tmeta.map(m => [Number(m[0]) || 0, Number(m[1]) || 0, Number(m[2]) > 0 ? Number(m[2]) : 1]) };
   },
   async uploadPage({ key, n, data }) {
     need(/^[\w-]{8,30}$/.test(key || '') && Number.isInteger(n) && n >= 0 && n < 12, 'Trang không hợp lệ.');
