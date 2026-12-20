@@ -301,3 +301,5 @@ body:has(.codewrap){padding-bottom:70px}
 .nav button.on,.mini.tab.on{background:#2563eb;color:#fff}
 .tests{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.tcase{padding:4px 8px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px}
 .chip{display:inline-block;padding:1px 7px;border-radius:99px;font-weight:700;font-size:12px}.chip.ok{background:#dcfce7;color:#166534}.chip.bad{background:#fee2e2;color:#991b1b}
+
+.nextbox{margin:8px 10px 0;padding:10px;border-radius:10px;background:#ecfdf5;border:1px solid #86efac;display:flex;gap:8px;flex-wrap:wrap;align-items:center}.nextbox[hidden]{display:none}

@@ -159,6 +159,8 @@ function editCode(e) {
   const x = e || { kind: 'code', duration: 45, classes: [], monitor: true, lobby: true, maxViolations: 2, problems: [] };
   const problems = (x.problems || []).map(p => ({ ...p, tests: (p.tests || []).map(t => ({ ...t })), samples: (p.samples || []).map(s => ({ ...s })) }));
   if (!problems.length) problems.push(newProblem());
+  // Đề cũ chấm theo thang 10 với trọng số: đổi sang điểm thật, tổng vẫn là 10
+  if (x.id && x.scoring !== 'sum') { const sum = problems.reduce((a, p) => a + (Number(p.points) || 1), 0) || 1; problems.forEach(p => p.points = +(10 * (Number(p.points) || 1) / sum).toFixed(2)); x.scoring = 'sum'; }
   const local = t => t ? new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
   const chk = (id, on, label) => `<label><input type="checkbox" id="${id}" ${on ? 'checked' : ''}>${label}</label>`;
   const draw = () => {
@@ -172,7 +174,8 @@ function editCode(e) {
       <label>Đóng lúc (bỏ trống nếu không hẹn)<input type="datetime-local" id="closesAt" value="${local(x.closesAt)}"></label></div>
       <p>${chk('monitor', x.monitor, 'Giám sát màn hình (học sinh phải chia sẻ toàn bộ màn hình, rời màn hình bị ghi nhận)')}</p>
       <p><b>Lớp được thi</b> (không chọn = tất cả)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${(x.classes || []).includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p></div>
-      <div id="probs"></div><div class="card"><button class="alt" id="addp">+ Thêm bài</button> <button id="save">Lưu đề</button> <button class="alt" id="cancel">Huỷ</button></div>`;
+      <p id="sumpts" class="muted"></p>
+      <div id="probs"></div><div class="card"><button class="alt" id="addp">+ Thêm bài</button> <button class="alt" id="bulkd">📄 Nạp nhiều đề bài (mỗi tệp một bài)</button><input type="file" id="bulkdf" multiple accept=".docx,.doc,.pdf" hidden> <button class="alt" id="bulkz">📦 Nạp test nhiều bài từ 1 zip (mỗi thư mục một bài)</button><input type="file" id="bulkzf" accept=".zip" hidden> <button id="save">Lưu đề</button> <button class="alt" id="cancel">Huỷ</button></div>`;
     $('#probs').innerHTML = problems.map((p, i) => problemCard(p, i)).join('');
     bind();
   };
@@ -194,12 +197,55 @@ function editCode(e) {
     });
   };
   const bind = () => {
+    const sumPts = () => { const t = problems.reduce((a, p) => a + (Number(document.querySelector(`.prob[data-i="${problems.indexOf(p)}"] .ppt`)?.value ?? p.points) || 0), 0); $('#sumpts').textContent = `Tổng điểm cả đề: ${+t.toFixed(2)} điểm (${problems.length} bài)`; };
+    sumPts(); app.querySelectorAll('.ppt').forEach(i => i.oninput = sumPts);
+    const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9]/g, '');
+    const findProb = name => { const n = norm(name); return n ? problems.findIndex(p => { const t = norm(p.title); return t && (t === n || t.includes(n) || n.includes(t)); }) : -1; };
+    const emptyFirst = () => problems.length === 1 && !problems[0].title.trim() && !problems[0].statement.trim() && !problems[0].tests.some(t => t.in || t.out);
+    $('#bulkd').onclick = () => $('#bulkdf').click(); $('#bulkz').onclick = () => $('#bulkzf').click();
+    $('#bulkdf').onchange = guard(async ev => {
+      grab(); const files = [...ev.target.files].sort((a, b) => natural(a.name, b.name)); if (!files.length) return;
+      if (emptyFirst()) problems.length = 0;
+      const keep = document.querySelector('#keepfmt')?.checked !== false; let n = 0;
+      for (const f of files) {
+        const base = f.name.replace(/\.[^.]+$/, ''), nm = f.name.toLowerCase(); let k = findProb(base), p;
+        if (k < 0) { p = newProblem(); p.title = base; problems.push(p); } else p = problems[k];
+        let text = ''; try { text = await readStatement(f); } catch (er) { if (!keep || nm.endsWith('.doc')) throw er; }
+        if (keep && nm.endsWith('.docx')) { p.html = await wordHtml(f); delete p.docKey; delete p.pages; }
+        else if (keep && nm.endsWith('.pdf')) { const r = await pdfImages(f); p.docKey = r.key; p.pages = r.pages; delete p.html; text = ''; }
+        p.statement = text || `(Đề bài là tệp ${f.name} — xem ở khung đề bài.)`;
+        const fi = /\b([\w-]+\.(?:INP|IN|INPUT))\b/i.exec(text), fo = /\b([\w-]+\.(?:OUT|OUTPUT|ANS))\b/i.exec(text); if (fi && fo) { p.fileIn = fi[1]; p.fileOut = fo[1]; }
+        n++;
+      }
+      draw(); alert(`Đã nạp ${n} đề bài. Bước tiếp theo: nạp test cho các bài (nút "Nạp test nhiều bài từ 1 zip").`);
+    });
+    $('#bulkzf').onchange = guard(async ev => {
+      const f = ev.target.files[0]; if (!f) return; grab();
+      if (!window.JSZip) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
+      const zip = await JSZip.loadAsync(await f.arrayBuffer()), groups = new Map();
+      for (const [path, ent] of Object.entries(zip.files)) {
+        if (ent.dir || /(^|\/)__MACOSX\//.test(path)) continue; const parts = path.split('/'); if (parts.length < 2) continue;
+        const g = groups.get(parts[0]) || []; g.push({ path: parts.slice(1).join('/'), text: await ent.async('string') }); groups.set(parts[0], g);
+      }
+      if (!groups.size) return alert('Trong zip chưa có thư mục nào. Cần dạng: TênBài/Test01/TênBài.INP, TênBài.OUT …');
+      if (emptyFirst()) problems.length = 0;
+      const names = [...groups.keys()].sort(natural); let sum = []; const used = new Set();
+      names.forEach((nm, gi) => {
+        const tests = pairTests(groups.get(nm)); if (!tests.length) return;
+        let k = findProb(nm);
+        if (k < 0) k = problems.findIndex(p => !p.tests.some(t => t.in || t.out) && !used.has(problems.indexOf(p)) && !names.some(o => findProb(o) === problems.indexOf(p)));
+        if (k < 0) { const p = newProblem(); p.title = nm; problems.push(p); k = problems.length - 1; }
+        used.add(k); problems[k].tests = tests; sum.push(`${nm}: ${tests.length} test → Bài ${k + 1}`);
+      });
+      draw(); alert(sum.length ? 'Đã nạp:\n' + sum.join('\n') : 'Không ghép được test trong zip.');
+    });
     $('#addp').onclick = () => { grab(); problems.push(newProblem()); draw(); };
     $('#cancel').onclick = guard(home);
     app.querySelectorAll('[data-delp]').forEach(b => b.onclick = () => { if (problems.length > 1 && confirm('Xoá bài này?')) { grab(); problems.splice(+b.dataset.delp, 1); draw(); } });
-    app.querySelectorAll('[data-addt]').forEach(b => b.onclick = () => { grab(); problems[+b.dataset.addt].tests.push({ in: '', out: '', w: 1 }); draw(); });
+    app.querySelectorAll('[data-addt]').forEach(b => b.onclick = () => { grab(); problems[+b.dataset.addt].tests.push({ in: '', out: '', w: 1, open: true }); draw(); });
     app.querySelectorAll('[data-addsam]').forEach(b => b.onclick = () => { grab(); problems[+b.dataset.addsam].samples.push({ in: '', out: '' }); draw(); });
-    app.querySelectorAll('[data-delt]').forEach(b => b.onclick = () => { grab(); const [i, k] = b.dataset.delt.split('.').map(Number); problems[i].tests.splice(k, 1); draw(); });
+    app.querySelectorAll('[data-delt]').forEach(b => b.onclick = ev => { ev.preventDefault(); grab(); const [i, k] = b.dataset.delt.split('.').map(Number); problems[i].tests.splice(k, 1); draw(); });
+    app.querySelectorAll('[data-tall]').forEach(b => b.onclick = () => { const [i, on] = b.dataset.tall.split('.'); document.querySelectorAll(`.prob[data-i="${i}"] details.tst`).forEach(d => d.open = on === '1'); });
     app.querySelectorAll('[data-clrdoc]').forEach(b => b.onclick = () => { grab(); const p = problems[+b.dataset.clrdoc]; delete p.html; delete p.docKey; delete p.pages; draw(); });
     app.querySelectorAll('#keepfmt').forEach(c => c.onchange = () => { window.__keepfmt = c.checked; });
     app.querySelectorAll('.sfile').forEach(inp => inp.onchange = guard(async () => {
@@ -243,8 +289,9 @@ function editCode(e) {
   draw();
 }
 
-const newProblem = () => ({ title: '', statement: '', langs: ['python', 'cpp'], timeLimit: 2, memLimit: 256, points: 1, cmp: 'lines', samples: [{ in: '', out: '' }], tests: [{ in: '', out: '', w: 1 }] });
+const newProblem = () => ({ title: '', statement: '', langs: ['python', 'cpp'], timeLimit: 2, memLimit: 256, points: 10, cmp: 'lines', samples: [{ in: '', out: '' }], tests: [{ in: '', out: '', w: 1 }] });
 
+const pts = p => { const n = Math.max(1, (p.tests || []).reduce((a, t) => a + (Number(t.w) || 1), 0)); return +((Number(p.points) || 10) / n).toFixed(3); };
 function problemCard(p, i) {
   return `<section class="card prob" data-i="${i}"><div class="crow"><h3 style="margin:0">Bài ${i + 1}</h3><button class="red" data-delp="${i}">Xoá bài</button></div>
     <label>Tên bài<input class="pt" value="${esc(p.title || '')}"></label>
@@ -253,7 +300,7 @@ function problemCard(p, i) {
     <label>Nội dung đề bài (mô tả, khuôn dạng dữ liệu vào/ra, giới hạn)<textarea class="ps" rows="9">${esc(p.statement || '')}</textarea></label>
     <div class="grid"><label>Thời gian (giây, Python tự nhân đôi)<input class="ptl" type="number" min="0.1" max="10" step="0.1" value="${p.timeLimit ?? 2}"></label>
       <label>Bộ nhớ (MB)<input class="pml" type="number" min="16" max="512" value="${p.memLimit ?? 256}"></label>
-      <label>Điểm của bài (trọng số)<input class="ppt" type="number" min="0" step="0.5" value="${p.points ?? 1}"></label>
+      <label>Tổng điểm của bài (các test chia đều)<input class="ppt" type="number" min="0" step="0.5" value="${p.points ?? 10}"></label>
       <label>So sánh kết quả<select class="pcmp"><option value="lines" ${p.cmp !== 'tokens' ? 'selected' : ''}>Từng dòng (bỏ qua khoảng trắng cuối dòng)</option><option value="tokens" ${p.cmp === 'tokens' ? 'selected' : ''}>Từng từ (bỏ qua xuống dòng, khoảng trắng)</option></select></label></div>
     <div class="grid"><label>Tên tệp vào (để trống nếu đọc từ bàn phím, ví dụ COIN.INP)<input class="pfi" value="${esc(p.fileIn || '')}" placeholder="tự nhận từ đề bài"></label>
       <label>Tên tệp ra (ví dụ COIN.OUT)<input class="pfo" value="${esc(p.fileOut || '')}" placeholder="tự nhận từ đề bài"></label></div>
@@ -262,10 +309,11 @@ function problemCard(p, i) {
     <h4>Ví dụ hiện cho học sinh</h4>${(p.samples?.length ? p.samples : [{ in: "", out: "" }]).map(s => `<div class="sam crow"><label>Nhập<textarea class="si" rows="3">${esc(s.in)}</textarea></label><label>Kết quả<textarea class="so" rows="3">${esc(s.out)}</textarea></label></div>`).join('')}
     <button class="alt" data-addsam="${i}">+ Thêm ví dụ</button>
     <h4>Bộ test chấm điểm (học sinh không thấy) — ${(p.tests || []).length} test</h4>
-    <p class="muted">Nạp test từ tệp .zip: trong zip có một thư mục, thư mục đó chứa các thư mục Test01, Test02… và mỗi thư mục có một tệp nhập (.INP) và một tệp kết quả (.OUT). Cũng nhận nhiều tệp rời (1.in – 1.out, 2.in – 2.out…). Hoặc nhập tay từng test bên dưới.</p>
+    <p class="muted">Nạp test từ tệp .zip (một bài): trong zip có một thư mục, thư mục đó chứa các thư mục Test01, Test02… và mỗi thư mục có một tệp nhập (.INP) và một tệp kết quả (.OUT). Cũng nhận nhiều tệp rời (1.in – 1.out, 2.in – 2.out…). Hoặc nhập tay từng test bên dưới.</p>
     <p><input type="file" class="tfile" data-i="${i}" multiple accept=".zip,.in,.inp,.out,.ans,.txt,.input,.output"></p>
-    ${(p.tests || []).map((t, k) => `<div class="tst crow"><b>${k + 1}</b><label>Nhập<textarea class="ti" rows="2">${esc(t.in)}</textarea></label><label>Kết quả đúng<textarea class="to" rows="2">${esc(t.out)}</textarea></label>
-      <label>Điểm<input class="tw" type="number" min="0" step="0.5" value="${t.w ?? 1}" style="width:70px"></label><button class="red" data-delt="${i}.${k}">✕</button></div>`).join('')}
+    <p><button class="alt" data-tall="${i}.1">Hiện tất cả test</button> <button class="alt" data-tall="${i}.0">Ẩn tất cả test</button></p>
+    ${(p.tests || []).map((t, k) => `<details class="tst" ${t.open ? 'open' : ''}><summary><b>Test ${k + 1}</b> <span class="muted">— nhập ${String(t.in).split('\n').filter(Boolean).length} dòng, kết quả ${String(t.out).split('\n').filter(Boolean).length} dòng · ${pts(p, i)} điểm</span> <button class="red" data-delt="${i}.${k}">✕</button></summary>
+      <div class="crow"><label>Nhập<textarea class="ti" rows="3">${esc(t.in)}</textarea></label><label>Kết quả đúng<textarea class="to" rows="3">${esc(t.out)}</textarea></label><input class="tw" type="hidden" value="${t.w ?? 1}"></div></details>`).join('')}
     <button class="alt" data-addt="${i}">+ Thêm test</button></section>`;
 }
 
@@ -303,7 +351,7 @@ function codePaperView(id, d, p) {
     p.problems.map((q, k) => `<section class="card"><b>Bài ${k + 1}. ${esc(q.title)}</b> ${q.tests ? `— đạt ${q.passed}/${q.total} test (${CODE_LANG[q.lang] || ''})` : ''}
       <div class="tests">${(q.tests || []).map((t, n) => `<span class="tcase">Test ${n + 1}: ${V[t.v] || t.v}${t.t ? ' · ' + t.t + 's' : ''}</span>`).join('')}</div>
       ${q.compile ? `<pre class="cout bad">${esc(q.compile)}</pre>` : ''}<pre class="cout">${esc(q.code || '(bỏ trống)')}</pre></section>`).join('') +
-    `<div class="card"><label>Sửa điểm thủ công (0–10)<input type="number" id="score" min="0" max="10" step="0.05" value="${p.edited?.manual ? p.score : ''}"></label>
+    `<div class="card"><label>Sửa điểm thủ công (không vượt tổng điểm của đề)<input type="number" id="score" min="0" step="0.05" value="${p.edited?.manual ? p.score : ''}"></label>
     <label>Lý do chỉnh sửa (bắt buộc)<input id="note" maxlength="300"></label><button id="saveEdit">Lưu điểm</button></div>`;
   scrollTo(0, 0);
   $('#back').onclick = guard(() => results(id));

@@ -352,7 +352,7 @@ function showResult(r) {
   cleanup(); stopStream(); $('#warn')?.remove(); document.body.classList.remove('home'); if (document.fullscreenElement) document.exitFullscreen();
   const saved = ids();
   if (r.kind === 'code') {
-    app.innerHTML = codeResult(r);
+    app.innerHTML = codeResult(r); api('gradeBg', saved).catch(() => {}); // chấm ngầm
     $('#home').onclick = () => { store.set('current', null); S = null; location.reload(); };
     if ($('#again')) $('#again').onclick = async () => showResult((await api('resume', saved)).result);
     return scrollTo(0, 0);

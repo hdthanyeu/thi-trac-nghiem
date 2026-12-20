@@ -47,7 +47,7 @@ function hintFn(lang) {
 }
 
 function codeUI() {
-  let cur = 0, busy = false, view = 'split', fs = +store.get('cfs') || 15, zm = +store.get('czm') || 100, cm = null;
+  const done = new Set(S.submitted || []); let cur = 0, busy = false, view = 'split', fs = +store.get('cfs') || 15, zm = +store.get('czm') || 100, cm = null;
   const probs = S.problems;
   const saveLocal = () => { dirty = true; store.set('ans:' + S.attemptId, answers); };
   const entry = i => answers[i] ||= { lang: probs[i].langs[0], code: TEMPLATE[probs[i].langs[0]] || '' };
@@ -61,9 +61,9 @@ function codeUI() {
     <section class="cpane" id="pcode"><div class="ctool"><label>Ngôn ngữ <select id="lang"></select></label><span class="muted" id="status">Tự động lưu.</span><span class="sp"></span>
       <button class="mini" id="fo" title="Chữ nhỏ lại">A−</button><button class="mini" id="fi" title="Chữ to lên">A+</button>
       <button class="mini" id="mx2" title="Phóng to khung code / thu về">⛶</button></div>
-      <div class="cscroll ccol"><div id="edwrap" class="edwrap"><textarea id="src" class="src" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea></div>
+      <div class="cscroll ccol"><div id="nextbox" class="nextbox" hidden></div><div id="edwrap" class="edwrap"><textarea id="src" class="src" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea></div>
         <div class="cbot"><label>Dữ liệu nhập khi chạy thử<textarea id="stdin" class="stdin" spellcheck="false"></textarea></label>
-        <div class="crow"><button id="run">▶ Chạy thử</button><button id="submit" class="alt">Nộp bài</button></div>
+        <div class="crow"><button id="run">▶ Chạy thử</button>${probs.length > 1 ? '<button id="subp">Nộp bài này</button><button id="submit" class="alt">Kết thúc bài thi</button>' : '<button id="submit" class="alt">Nộp bài</button>'}</div>
         <pre class="cout" id="out">Kết quả chạy thử sẽ hiện ở đây.</pre></div></div></section></div>`;
   const setView = v => { view = v; $('#cw').className = 'codewrap v-' + v; $('#mx1').textContent = v === 'stmt' ? '🗗' : '⛶'; $('#mx2').textContent = v === 'code' ? '🗗' : '⛶'; cm && setTimeout(() => cm.refresh(), 30); };
   $('#mx1').onclick = () => setView(view === 'stmt' ? 'split' : 'stmt');
@@ -112,11 +112,26 @@ function codeUI() {
   };
   const show = i => {
     cur = i; const p = probs[i], a = entry(i);
-    app.querySelectorAll('[data-p]').forEach(b => b.classList.toggle('on', +b.dataset.p === i));
+    app.querySelectorAll('[data-p]').forEach(b => { b.classList.toggle('on', +b.dataset.p === i); b.textContent = `Bài ${+b.dataset.p + 1}${done.has(+b.dataset.p) ? ' ✓' : ''}`; });
     $('#stmt').innerHTML = stmtHTML(p, i); applyZm(); mathify($('#stmt')); loadPages(i);
     $('#lang').innerHTML = p.langs.map(l => `<option value="${l}" ${l === a.lang ? 'selected' : ''}>${LANG[l]}</option>`).join('');
     $('#stdin').value = stdins[i]; $('#out').textContent = 'Kết quả chạy thử sẽ hiện ở đây.'; $('#out').className = 'cout';
     if (cm) { cm.setOption('mode', modeOf(a.lang)); cm.setValue(a.code); cm.clearHistory(); } else $('#src').value = a.code;
+    lock();
+  };
+  // Bài đã nộp thì khoá lại, không sửa được nữa
+  const lock = () => {
+    const d = done.has(cur); $('#nextbox').hidden = !d && $('#nextbox').dataset.open !== '1';
+    cm && cm.setOption('readOnly', d ? 'nocursor' : false); $('#src').readOnly = d; $('#lang').disabled = d; $('#run').disabled = d; if ($('#subp')) $('#subp').disabled = d;
+    if (d) $('#status').textContent = '✓ Bài này đã nộp.'; else if (!busy) $('#status').textContent = 'Tự động lưu.';
+  };
+  const nextPanel = () => {
+    const nb = $('#nextbox'); nb.dataset.open = '1'; nb.hidden = false;
+    nb.innerHTML = `<b>✓ Đã nộp Bài ${cur + 1}.</b> ${done.size < probs.length ? 'Chọn bài tiếp theo để làm:' : 'Em đã nộp hết các bài.'} ` +
+      probs.map((p, i) => done.has(i) ? `<button class="mini" disabled>Bài ${i + 1} ✓</button>` : `<button class="mini" data-go="${i}">Làm Bài ${i + 1}</button>`).join(' ') +
+      ` <button class="mini alt" id="fin">Kết thúc bài thi</button>`;
+    nb.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { nb.dataset.open = '0'; nb.hidden = true; show(+b.dataset.go); });
+    $('#fin').onclick = () => $('#submit').click();
   };
   app.querySelectorAll('[data-p]').forEach(b => b.onclick = () => show(+b.dataset.p));
   $('#lang').onchange = e => {
@@ -145,8 +160,17 @@ function codeUI() {
     } catch (e) { out.className = 'cout bad'; out.textContent = e.message; }
     finally { setTimeout(() => { busy = false; b.disabled = false; }, 800); }
   };
+  if ($('#subp')) $('#subp').onclick = async () => {
+    const a = entry(cur); if (!a.code.trim()) return alert('Em chưa viết chương trình cho bài này.');
+    lastWarn = Date.now(); if (!confirm(`Nộp Bài ${cur + 1}? Nộp rồi không sửa được bài này nữa.`)) return;
+    const i = cur; $('#subp').disabled = true;
+    try { await api('submitProblem', { ...ids(), pi: i, lang: a.lang, code: a.code }); done.add(i); lock(); nextPanel(); show_tabs();
+      api('gradeBg', { ...ids(), pi: i }).catch(() => {}); } // chấm ngầm, không báo kết quả
+    catch (e) { $('#subp').disabled = false; alert(e.message); }
+  };
+  const show_tabs = () => app.querySelectorAll('[data-p]').forEach(b => b.textContent = `Bài ${+b.dataset.p + 1}${done.has(+b.dataset.p) ? ' ✓' : ''}`);
   $('#submit').onclick = () => {
-    const left = probs.filter((_, i) => !answers[i]?.code?.trim()).length;
+    const left = probs.filter((_, i) => !done.has(i) && !answers[i]?.code?.trim()).length;
     const ok = confirm(left ? `Còn ${left} bài chưa viết. Vẫn nộp bài?` : 'Em chắc chắn nộp bài? Sau khi nộp không sửa được.');
     lastWarn = Date.now();
     if (ok) { $('#submit').disabled = $('#run').disabled = true; $('#status').textContent = '⏳ Đang chấm bài, em chờ một lát…'; submit(); }
@@ -157,12 +181,6 @@ function codeUI() {
 }
 
 function codeResult(r) {
-  const chip = t => { const v = VERDICT[t.v] || VERDICT.ERR; return `<span class="chip ${v[1]}" title="${v[0]}">${t.v}</span>`; };
   return `<div class="card"><h2>Đã nộp bài</h2><p>${esc(r.name)} — ${esc(r.cls)}</p>${r.reason === 'violation' ? '<p class="err">Bài bị thu tự động do em rời màn hình thi quá số lần cho phép.</p>' : ''}
-    ${r.pending ? '<p class="err">Bài đã nộp nhưng máy chấm đang bận, chưa có điểm. Em bấm "Kiểm tra lại" sau ít phút.</p><button id="again">Kiểm tra lại</button>'
-      : `<p>Điểm của em</p><div class="score">${r.score}</div>`}
-    <button class="alt" id="home">Về trang chủ</button></div>` +
-    (r.pending ? '' : r.detail.map((d, i) => `<div class="card"><b>Bài ${i + 1}. ${esc(d.title)}</b> — đạt ${d.passed}/${d.total} test ${d.lang ? '(' + LANG[d.lang] + ')' : ''}
-      <div class="tests">${d.tests.map((t, k) => `<span class="tcase">Test ${k + 1} ${chip(t)}</span>`).join('')}</div>
-      ${d.compile ? `<pre class="cout bad">${esc(d.compile)}</pre>` : ''}</div>`).join(''));
+    <p>Bài làm của em đã được ghi nhận. Giáo viên sẽ công bố kết quả sau.</p><button class="alt" id="home">Về trang chủ</button></div>`;
 }

@@ -332,8 +332,8 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   const sumTests = [['1 2\n', '3\n'], ['10 20\n', '30\n'], ['-5 5\n', '0\n']].map(([i, o]) => ({ in: i, out: o }));
   const mk = await call('saveExam', { token: T, exam: { kind: 'code', title: 'Lập trình 1', subject: 'Tin', open: true, lobby: false, classes: ['12A1'], duration: 30, monitor: false, maxViolations: 2,
     problems: [
-      { title: 'Tổng hai số', statement: 'Nhập a, b. In a + b.', langs: ['python', 'cpp'], samples: [{ in: '1 2', out: '3' }], tests: sumTests, timeLimit: 1 },
-      { title: 'Bình phương', statement: 'Nhập n. In n*n.', langs: ['python', 'cpp'], tests: [{ in: '3\n', out: '9\n' }, { in: '4\n', out: '16\n' }], timeLimit: 1, points: 1 }] } });
+      { title: 'Tổng hai số', statement: 'Nhập a, b. In a + b.', langs: ['python', 'cpp'], samples: [{ in: '1 2', out: '3' }], tests: sumTests, timeLimit: 1, points: 5 },
+      { title: 'Bình phương', statement: 'Nhập n. In n*n.', langs: ['python', 'cpp'], tests: [{ in: '3\n', out: '9\n' }, { in: '4\n', out: '16\n' }], timeLimit: 1, points: 5 }] } });
   assert.ok(mk.id, 'tạo đề lập trình ' + JSON.stringify(mk));
   const ge = await call('getExam', { token: T, id: mk.id });
   assert.equal(ge.exam.problems[0].tests.length, 3, 'giáo viên đọc lại được bộ test');
@@ -368,15 +368,33 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   const sub = await call('submit', { ...ids, answers });
   assert.equal(sub.code, 200, JSON.stringify(sub));
   assert.equal(sub.result.kind, 'code');
-  assert.equal(sub.result.detail[0].passed, 3); assert.equal(sub.result.detail[1].passed, 1);
-  assert.equal(sub.result.score, 7.5, 'bài 1 đủ 3/3, bài 2 được 1/2 → (1 + 0.5)/2*10 = 7.5');
+  assert.equal(sub.result.hidden, true); assert.ok(!('score' in sub.result) && !('detail' in sub.result), 'học sinh không thấy điểm');
+  assert.equal((await call('gradeBg', ids)).code, 200); // chấm ngầm
+  const rc1 = (await call("results", { token: T, id: mk.id })).rows.find(r => r.id === st.attemptId);
+  assert.equal(rc1.score, 7.5, 'bài 1 đủ 3/3 (5 điểm), bài 2 được 1/2 (2.5 điểm) → 7.5'); assert.ok(!rc1.pending);
   assert.ok(!JSON.stringify(sub.result).includes('16'), 'kết quả không lộ dữ liệu test');
   assert.equal((await call('run', { ...ids, pi: 0, lang: 'python', code: 'print(1)' })).code, 400, 'đã nộp thì không chạy thử nữa');
   // Học sinh khác: vòng lặp vô hạn bị TLE, bài bỏ trống
   const st2 = await call('start', { examId: mk.id, name: 'Trần Thị Bình', cls: '12A1', device: 'device-code2' });
   const ids2 = { examId: mk.id, attemptId: st2.attemptId, key: st2.key };
   const sub2 = await call('submit', { ...ids2, answers: [{ lang: 'python', code: 'while True: pass' }, null] });
-  assert.equal(sub2.result.detail[0].tests[0].v, 'TLE'); assert.equal(sub2.result.detail[1].tests[0].v, 'EMPTY'); assert.equal(sub2.result.score, 0);
+  await call('gradeBg', ids2);
+  const pp2 = await call('papers', { token: T, id: mk.id, attemptIds: [st2.attemptId] });
+  const rc2 = (await call("results", { token: T, id: mk.id })).rows.find(r => r.id === st2.attemptId); assert.equal(rc2.score, 0);
+  // Nộp riêng từng bài rồi chọn bài tiếp theo
+  const mk3 = await call('saveExam', { token: T, exam: { kind: 'code', title: 'Nhiều bài', subject: 'Tin', open: true, lobby: false, classes: ['11B'], duration: 30, monitor: false, problems: [
+    { title: 'A', statement: 'x', points: 6, tests: [{ in: '1 2\n', out: '3\n' }] }, { title: 'B', statement: 'y', points: 4, tests: [{ in: '3\n', out: '9\n' }] }] } });
+  await call('saveClassSubjects', { token: T, cls: '11B', subjects: ['Tin'] });
+  const s3 = await call('start', { examId: mk3.id, name: 'Lê Văn Cường', cls: '11B', device: 'device-m3' }); assert.equal(s3.code, 200, JSON.stringify(s3));
+  const i3 = { examId: mk3.id, attemptId: s3.attemptId, key: s3.key };
+  const sp = await call('submitProblem', { ...i3, pi: 0, lang: 'python', code: 'a,b=map(int,input().split())\nprint(a+b)' }); assert.deepEqual(sp.submitted, [0]);
+  assert.notEqual((await call('submitProblem', { ...i3, pi: 0, lang: 'python', code: 'print(0)' })).code, 200, 'không nộp lại bài đã nộp');
+  await call('gradeBg', { ...i3, pi: 0 });
+  assert.deepEqual((await call('resume', i3)).submitted, [0]);
+  const fin3 = await call('submit', { ...i3, answers: [{ lang: 'python', code: 'print(0)' }, { lang: 'python', code: 'print(int(input())**2)' }] });
+  assert.equal(fin3.result.hidden, true); await call('gradeBg', i3);
+  const rc3 = (await call('results', { token: T, id: mk3.id })).rows[0]; assert.equal(rc3.score, 10, 'bài 1 giữ mã đã nộp (6) + bài 2 (4) = 10');
+  await call('deleteExam', { token: T, id: mk3.id }).catch(() => {});
   // Giáo viên: kết quả, xem bài, thu bài chờ chấm
   const rs = await call('results', { token: T, id: mk.id });
   assert.equal(rs.rows.length, 2);
