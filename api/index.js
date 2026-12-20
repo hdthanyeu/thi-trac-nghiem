@@ -124,24 +124,18 @@ async function judged(f) {
   catch (e) { if (e instanceof JudgeError) throw new Fail(e.message, 503); throw e; }
 }
 // Bộ test mỗi bài lưu riêng (khoá tst:<tk>) để không vướng giới hạn kích thước; đề cũ vẫn đọc từ code:<id>
-async function loadTests(id, exam) {
-  const legacy = exam.problems.some(p => !p.tk) ? JSON.parse(await redis('GET', 'code:' + id) || '{}') : {};
-  const out = {};
-  await Promise.all(exam.problems.map(async p => { out[p.id] = p.tk ? JSON.parse(await redis('GET', 'tst:' + p.tk) || '[]') : legacy[p.id] || []; }));
-  return out;
-}
-const testsOf = id => cached('ct:' + id, async () => loadTests(id, await getH('exams', id)));
+const testsFor = (exam, p) => cached('ct:' + (p.tk || exam.id + ':' + p.id), async () => p.tk ? JSON.parse(await redis('GET', 'tst:' + p.tk) || '[]') : (JSON.parse(await redis('GET', 'code:' + exam.id) || '{}')[p.id] || []));
+const metaOf = list => list.map(t => [String(t.in).split('\n').filter(Boolean).length, String(t.out).split('\n').filter(Boolean).length, t.w ?? 1]);
 const cleanTests = (list, num) => (Array.isArray(list) ? list : []).slice(0, 100).map(t => ({ in: String(t.in ?? '').replace(/\r/g, ''), out: String(t.out ?? '').replace(/\r/g, ''), w: num(t.w, 1, 0, 100) || 1 }));
 const codeLayout = e => e.problems.map((_, i) => ({ qi: i, order: [] }));
-const publicProblems = e => e.problems.map(p => ({ id: p.id, title: p.title, statement: p.statement, html: p.html, pages: p.pages, fileIn: p.fileIn, fileOut: p.fileOut, samples: p.samples, langs: p.langs, timeLimit: p.timeLimit, memLimit: p.memLimit }));
+const publicProblems = e => e.problems.map(p => ({ id: p.id, title: p.title, statement: p.statement, html: p.html, pages: p.pages, fileIn: p.fileIn, fileOut: p.fileOut, langs: p.langs, timeLimit: p.timeLimit, memLimit: p.memLimit }));
 const cleanCode = (e, answers) => e.problems.map((p, i) => {
   const a = answers?.[i];
   if (!a || typeof a.code !== 'string') return null;
   return { lang: p.langs.includes(a.lang) ? a.lang : p.langs[0], code: a.code.slice(0, 60000) };
 });
 async function gradeCode(exam, answers, pre = {}) {
-  const tests = await testsOf(exam.id);
-  const parts = await Promise.all(exam.problems.map((p, i) => pre[i] ? pre[i] : judged(cfg => gradeProblem(cfg, { ...p, tests: tests[p.id] || [] }, answers[i]?.lang, answers[i]?.code))));
+  const parts = await Promise.all(exam.problems.map(async (p, i) => pre[i] ? pre[i] : judged(async cfg => gradeProblem(cfg, { ...p, tests: await testsFor(exam, p) }, answers[i]?.lang, answers[i]?.code))));
   let raw = 0, max = 0;
   const detail = parts.map((g, i) => { const pts = exam.problems[i].points || 1; max += pts; if (g.weight) raw += pts * g.earned / g.weight; return { title: exam.problems[i].title, ...g }; });
   return { gradedAt: Date.now(), raw: +raw.toFixed(3), max: +max.toFixed(3), score: exam.scoring === 'sum' ? +raw.toFixed(2) : max ? +(raw / max * 10).toFixed(2) : 0, detail,
@@ -149,9 +143,9 @@ async function gradeCode(exam, answers, pre = {}) {
 }
 // Test sai của một bài: dữ liệu vào, kết quả đúng, kết quả của em (chỉ gửi khi giáo viên cho xem test)
 async function failTests(exam, detail) {
-  const tests = await testsOf(exam.id);
+  const lists = await Promise.all(exam.problems.map((p, i) => (detail[i]?.tests || []).some(t => t.v !== 'AC' && t.v !== 'EMPTY') ? testsFor(exam, p) : []));
   return detail.map((d, i) => {
-    const list = tests[exam.problems[i].id] || [];
+    const list = lists[i] || [];
     return (d.tests || []).map((t, k) => ({ t, k })).filter(x => x.t.v !== 'AC' && x.t.v !== 'EMPTY').slice(0, 8).map(({ t, k }) => ({ k: k + 1, v: t.v, in: String(list[k]?.in ?? '').slice(0, 1500), out: String(list[k]?.out ?? '').slice(0, 1500), o: t.o || '', e: t.e || '' }));
   });
 }
@@ -617,16 +611,18 @@ async function saveCodeExam(e) {
     need(String(p.title || '').trim() && (String(p.statement || '').trim() || pages || html), 'Bài ' + (i + 1) + ' thiếu tên hoặc đề bài.');
     const id = /^[\w-]{3,20}$/.test(p.id || '') ? p.id : randomUUID().slice(0, 8);
     // Bộ test đã được tải lên trước bằng putTests (khoá tk); nếu gửi kèm trực tiếp thì lưu luôn tại đây
-    let tk = /^[\w-]{8,30}$/.test(p.tk || '') ? p.tk : '';
+    let tk = /^[\w-]{8,30}$/.test(p.tk || '') ? p.tk : '', tmeta = [];
     if (!tk) {
       const list = cleanTests(p.tests, num); need(list.length, 'Bài ' + (i + 1) + ' chưa có bộ test.');
       const raw = JSON.stringify(list); need(raw.length < 950000, 'Bài ' + (i + 1) + ' có bộ test quá lớn (hơn 900 KB). Hãy bớt dữ liệu hoặc số test.');
-      tk = randomUUID().replace(/-/g, '').slice(0, 16); await redis('SET', 'tst:' + tk, raw);
-    } else need(await redis('GET', 'tst:' + tk), 'Bài ' + (i + 1) + ': bộ test chưa được tải lên, hãy thử lưu lại.');
+      tk = randomUUID().replace(/-/g, '').slice(0, 16); await redis('SET', 'tst:' + tk, raw); tmeta = metaOf(list);
+    } else {
+      const same = old?.problems?.find(q => q.tk === tk && q.tmeta);
+      if (same) tmeta = same.tmeta; else { const raw = await redis('GET', 'tst:' + tk); need(raw, 'Bài ' + (i + 1) + ': bộ test chưa được tải lên, hãy thử lưu lại.'); tmeta = metaOf(JSON.parse(raw)); }
+    }
     keys.push(tk);
     const langs = ['python', 'cpp'].filter(l => (p.langs || []).includes(l));
-    return { id, tk, title: String(p.title).trim().slice(0, 150), statement: String(p.statement || '').slice(0, 20000), ...(pages ? { docKey: p.docKey, pages } : {}), ...(html ? { html } : {}), langs: langs.length ? langs : ['python', 'cpp'],
-      samples: (Array.isArray(p.samples) ? p.samples : []).slice(0, 5).map(x => ({ in: String(x.in ?? '').slice(0, 2000), out: String(x.out ?? '').slice(0, 2000) })),
+    return { id, tk, tmeta, title: String(p.title).trim().slice(0, 150), statement: String(p.statement || '').slice(0, 20000), ...(pages ? { docKey: p.docKey, pages } : {}), ...(html ? { html } : {}), langs: langs.length ? langs : ['python', 'cpp'],
       ...fileNames(p),
       timeLimit: num(p.timeLimit, 2, .1, 10), memLimit: num(p.memLimit, 256, 16, 512), points: num(p.points, 10, 0, 1000) || 10, cmp: p.cmp === 'tokens' ? 'tokens' : 'lines' };
   }));
@@ -712,8 +708,13 @@ const admin = {
   },
   async getExam({ id }) {
     const exam = await getH('exams', id);
-    if (exam && isCode(exam)) { const t = await loadTests(id, exam); exam.problems = exam.problems.map(p => ({ ...p, tests: t[p.id] || [] })); }
+    // Chỉ gửi tóm tắt bộ test (số dòng, trọng số); nội dung từng bài tải riêng bằng getTests khi cần sửa
+    if (exam && isCode(exam)) exam.problems = await Promise.all(exam.problems.map(async p => { const { tmeta, ...q } = p; return { ...q, tmeta: tmeta || metaOf(await testsFor(exam, p)) }; }));
     return { exam };
+  },
+  async getTests({ id, pid }) {
+    const exam = await getH('exams', id); const p = exam?.problems?.find(q => q.id === pid); need(p, 'Không tìm thấy bài.');
+    return { tests: await testsFor(exam, p) };
   },
   async getJudge() { const c = await judgeCfg(); return { url: c.url, hasKey: !!c.key }; },
   async saveJudge({ url, key }) {

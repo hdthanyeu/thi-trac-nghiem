@@ -47,7 +47,7 @@ function codeUI() {
   const saveLocal = () => { if (redo) return; dirty = true; store.set('ans:' + S.attemptId, answers); tabMark?.(); status?.(); };
   const entry = i => answers[i] ||= { lang: probs[i].langs[0], code: TEMPLATE[probs[i].langs[0]] || '' };
   if (!redo) (S.submitted || []).forEach(i => saved[i] = entry(i).code);
-  const stdins = probs.map(p => p.samples?.[0]?.in || '');
+  const stdins = probs.map(() => '');
   const modeOf = l => l === 'cpp' ? 'text/x-c++src' : 'python';
   app.innerHTML = `<div class="codewrap v-split" id="cw">
     <section class="cpane" id="pstmt"><div class="ctool"><b>Đề bài</b><span class="sp"></span>
@@ -83,7 +83,7 @@ function codeUI() {
     return d.body.innerHTML;
   };
   const stmtHTML = (p, i) => {
-    const samples = (p.samples || []).map((x, k) => `<div class="csample"><div><b>Ví dụ ${k + 1} — nhập</b><pre>${esc(x.in)}</pre></div><div><b>Kết quả</b><pre>${esc(x.out)}</pre></div></div>`).join('');
+    const samples = '';
     const meta = `<div class="muted">Thời gian ${p.timeLimit} giây · Bộ nhớ ${p.memLimit} MB${p.fileIn ? ` · Tệp vào ${esc(p.fileIn)}, tệp ra ${esc(p.fileOut)} (viết qua tệp hay bàn phím đều được)` : ''}</div>`;
     if (p.pages) return `<div class="zoomable pages">${meta}${Array.from({ length: p.pages }, (_, n) => `<div class="pg" data-n="${n}"><span class="muted">Đang tải trang ${n + 1}…</span></div>`).join('')}${samples}</div>`;
     if (p.html) return `<div class="zoomable wordv">${meta}<div class="cbody html">${sanitize(p.html)}</div>${samples}</div>`;

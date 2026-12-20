@@ -158,12 +158,13 @@ function editCode(e) {
   clearInterval(poll);
   const x = e || { kind: 'code', duration: 45, classes: [], monitor: true, lobby: true, maxViolations: 2, problems: [] };
   const sig = ts => JSON.stringify((ts || []).map(t => [t.in, t.out, t.w]));
-  const problems = (x.problems || []).map(p => ({ ...p, _sig: p.tk ? sig(p.tests) : '', tests: (p.tests || []).map(t => ({ ...t })), samples: (p.samples || []).map(s => ({ ...s })) }));
+  const problems = (x.problems || []).map(p => ({ ...p, _sig: '', tests: p.tests ? p.tests.map(t => ({ ...t })) : (p.tk ? undefined : []) }));
   if (!problems.length) problems.push(newProblem());
   // Đề cũ chấm theo thang 10 với trọng số: đổi sang điểm thật, tổng vẫn là 10
   if (x.id && x.scoring !== 'sum') { const sum = problems.reduce((a, p) => a + (Number(p.points) || 1), 0) || 1; problems.forEach(p => p.points = +(10 * (Number(p.points) || 1) / sum).toFixed(2)); x.scoring = 'sum'; }
   const local = t => t ? new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
   const chk = (id, on, label) => `<label><input type="checkbox" id="${id}" ${on ? 'checked' : ''}>${label}</label>`;
+  const loadT = async i => { const p = problems[i]; if (p.tests) return; p.tests = (await call('getTests', { id: x.id, pid: p.id })).tests; p._sig = sig(p.tests); };
   const draw = () => {
     app.innerHTML = `<div class="card"><h2>${e ? 'Sửa đề lập trình' : 'Tạo đề lập trình'}</h2><div class="grid">
       <label>Loại đề<select id="mode"><option value="exam" ${x.mode !== 'practice' ? 'selected' : ''}>Kiểm tra (nộp một lần, có giám sát)</option><option value="practice" ${x.mode === 'practice' ? 'selected' : ''}>Ôn tập (học sinh nộp bao nhiêu lần cũng được, chấm ngay)</option></select></label>
@@ -196,8 +197,8 @@ function editCode(e) {
       p.docKey = p.docKey; 
       p.fileIn = c.querySelector('.pfi').value.trim(); p.fileOut = c.querySelector('.pfo').value.trim();
       p.langs = [...c.querySelectorAll('.plang:checked')].map(l => l.value);
-      p.samples = [...c.querySelectorAll('.sam')].map(s => ({ in: s.querySelector('.si').value, out: s.querySelector('.so').value })).filter(s => s.in || s.out);
-      p.tests = [...c.querySelectorAll('.tst')].map(t => ({ in: t.querySelector('.ti').value, out: t.querySelector('.to').value, w: t.querySelector('.tw').value }));
+      // Chỉ những test đang mở (đã có ô nhập) mới đọc lại từ màn hình; các test khác giữ nguyên dữ liệu
+      if (p.tests) c.querySelectorAll('details.tst').forEach(d => { const ti = d.querySelector('.ti'); if (ti) { const t = p.tests[+d.dataset.k]; t.in = ti.value; t.out = d.querySelector('.to').value; } });
     });
   };
   const bind = () => {
@@ -205,7 +206,7 @@ function editCode(e) {
     sumPts(); app.querySelectorAll('.ppt').forEach(i => i.oninput = sumPts);
     const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9]/g, '');
     const findProb = name => { const n = norm(name); return n ? problems.findIndex(p => { const t = norm(p.title); return t && (t === n || t.includes(n) || n.includes(t)); }) : -1; };
-    const emptyFirst = () => problems.length === 1 && !problems[0].title.trim() && !problems[0].statement.trim() && !problems[0].tests.some(t => t.in || t.out);
+    const emptyFirst = () => problems.length === 1 && !problems[0].title.trim() && !problems[0].statement.trim() && !hasTests(problems[0]);
     $('#bulkd').onclick = () => $('#bulkdf').click(); $('#bulkz').onclick = () => $('#bulkzf').click();
     $('#bulkdf').onchange = guard(async ev => {
       grab(); const files = [...ev.target.files].sort((a, b) => natural(a.name, b.name)); if (!files.length) return;
@@ -237,7 +238,7 @@ function editCode(e) {
       names.forEach((nm, gi) => {
         const tests = pairTests(groups.get(nm)); if (!tests.length) return;
         let k = findProb(nm);
-        if (k < 0) k = problems.findIndex(p => !p.tests.some(t => t.in || t.out) && !used.has(problems.indexOf(p)) && !names.some(o => findProb(o) === problems.indexOf(p)));
+        if (k < 0) k = problems.findIndex(p => !hasTests(p) && !used.has(problems.indexOf(p)) && !names.some(o => findProb(o) === problems.indexOf(p)));
         if (k < 0) { const p = newProblem(); p.title = nm; problems.push(p); k = problems.length - 1; }
         used.add(k); problems[k].tests = tests; sum.push(`${nm}: ${tests.length} test → Bài ${k + 1}`);
       });
@@ -246,8 +247,11 @@ function editCode(e) {
     $('#addp').onclick = () => { grab(); problems.push(newProblem()); draw(); };
     $('#cancel').onclick = guard(home);
     app.querySelectorAll('[data-delp]').forEach(b => b.onclick = () => { if (problems.length > 1 && confirm('Xoá bài này?')) { grab(); problems.splice(+b.dataset.delp, 1); draw(); } });
-    app.querySelectorAll('[data-addt]').forEach(b => b.onclick = () => { grab(); problems[+b.dataset.addt].tests.push({ in: '', out: '', w: 1, open: true }); draw(); });
-    app.querySelectorAll('[data-addsam]').forEach(b => b.onclick = () => { grab(); problems[+b.dataset.addsam].samples.push({ in: '', out: '' }); draw(); });
+    app.querySelectorAll('[data-addt]').forEach(b => b.onclick = guard(async () => { grab(); await loadT(+b.dataset.addt); problems[+b.dataset.addt].tests.push({ in: '', out: '', w: 1, open: true }); draw(); }));
+    app.querySelectorAll('[data-loadt]').forEach(b => b.onclick = guard(async () => { grab(); b.textContent = 'Đang tải…'; await loadT(+b.dataset.loadt); draw(); }));
+    // Ô nhập/kết quả của từng test chỉ được tạo khi mở test đó (đề lớn không làm đứng máy)
+    const fillT = d => { const b = d.querySelector('.tb'); if (!d.open || b.dataset.on) return; const p = problems[+d.closest('.prob').dataset.i], t = p.tests[+d.dataset.k]; b.dataset.on = 1; b.innerHTML = `<label>Nhập<textarea class="ti" rows="3"></textarea></label><label>Kết quả đúng<textarea class="to" rows="3"></textarea></label>`; b.querySelector('.ti').value = t.in; b.querySelector('.to').value = t.out; };
+    app.querySelectorAll('details.tst').forEach(d => { d.addEventListener('toggle', () => fillT(d)); fillT(d); });
     app.querySelectorAll('[data-delt]').forEach(b => b.onclick = ev => { ev.preventDefault(); grab(); const [i, k] = b.dataset.delt.split('.').map(Number); problems[i].tests.splice(k, 1); draw(); });
     app.querySelectorAll('[data-tall]').forEach(b => b.onclick = () => { const [i, on] = b.dataset.tall.split('.'); document.querySelectorAll(`.prob[data-i="${i}"] details.tst`).forEach(d => d.open = on === '1'); });
     app.querySelectorAll('[data-clrdoc]').forEach(b => b.onclick = () => { grab(); const p = problems[+b.dataset.clrdoc]; delete p.html; delete p.docKey; delete p.pages; draw(); });
@@ -277,7 +281,7 @@ function editCode(e) {
     app.querySelectorAll('.tfile').forEach(inp => inp.onchange = guard(async () => {
       grab(); const i = +inp.dataset.i, got = await readTestFiles(inp.files);
       if (!got.length) return alert('Không ghép được cặp tệp nhập/kết quả. Tên tệp cần dạng 1.in – 1.out, test01.inp – test01.out (hoặc thư mục chứa INPUT.TXT và OUTPUT.TXT).');
-      if (!problems[i].tests.some(t => t.in || t.out) || confirm(`Đã có test cũ. Thay bằng ${got.length} test mới? (Bấm Huỷ để thêm vào cuối)`)) problems[i].tests = got; else problems[i].tests.push(...got);
+      if (!hasTests(problems[i]) || confirm(`Đã có test cũ. Thay bằng ${got.length} test mới? (Bấm Huỷ để thêm vào cuối)`)) problems[i].tests = got; else { await loadT(i); problems[i].tests.push(...got); }
       draw(); alert(`Đã nạp ${got.length} test.`);
     }));
     $('#save').onclick = guard(async () => {
@@ -290,13 +294,13 @@ function editCode(e) {
       const btn = $('#save'); const label = btn?.textContent;
       for (let i = 0; i < problems.length; i++) {
         const p = problems[i];
-        if (p.tk && p._sig === sig(p.tests)) continue;
+        if (!p.tests || (p.tk && p._sig === sig(p.tests))) continue;
         if (btn) btn.textContent = `Đang tải bộ test bài ${i + 1}/${problems.length}…`;
         const key = 'k' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-5);
         await call('putTests', { key, tests: p.tests.map(t => ({ in: t.in, out: t.out, w: t.w })) }).catch(e => { if (btn) btn.textContent = label; throw new Error(`Bài ${i + 1}: ${e.message}`); });
         p.tk = key; p._sig = sig(p.tests);
       }
-      const slim = { ...exam, problems: problems.map(({ tests, _sig, ...p }) => p) };
+      const slim = { ...exam, problems: problems.map(({ tests, _sig, tmeta, samples, ...p }) => p) };
       if (JSON.stringify(slim).length > 4000000) { if (btn) btn.textContent = label; return alert('Phần đề bài (Word/hình) quá lớn, hãy bớt tệp hoặc bỏ tick "Giữ nguyên định dạng".'); }
       try { await call('saveExam', { exam: slim }); } finally { if (btn) btn.textContent = label; }
       await home();
@@ -305,9 +309,11 @@ function editCode(e) {
   draw();
 }
 
-const newProblem = () => ({ title: '', statement: '', langs: ['python', 'cpp'], timeLimit: 2, memLimit: 256, points: 10, cmp: 'lines', samples: [{ in: '', out: '' }], tests: [{ in: '', out: '', w: 1 }] });
+const newProblem = () => ({ title: '', statement: '', langs: ['python', 'cpp'], timeLimit: 2, memLimit: 256, points: 10, cmp: 'lines', tests: [{ in: '', out: '', w: 1 }] });
 
-const pts = p => { const n = Math.max(1, (p.tests || []).reduce((a, t) => a + (Number(t.w) || 1), 0)); return +((Number(p.points) || 10) / n).toFixed(3); };
+const hasTests = p => p.tests ? p.tests.some(t => t.in || t.out) : (p.tmeta || []).length > 0;
+const tcount = p => p.tests ? p.tests.length : (p.tmeta || []).length;
+const pts = p => { const n = Math.max(1, p.tests ? p.tests.reduce((a, t) => a + (Number(t.w) || 1), 0) : (p.tmeta || []).reduce((a, m) => a + (Number(m[2]) || 1), 0)); return +((Number(p.points) || 10) / n).toFixed(3); };
 function problemCard(p, i) {
   return `<section class="card prob" data-i="${i}"><div class="crow"><h3 style="margin:0">Bài ${i + 1}</h3><button class="red" data-delp="${i}">Xoá bài</button></div>
     <label>Tên bài<input class="pt" value="${esc(p.title || '')}"></label>
@@ -322,14 +328,12 @@ function problemCard(p, i) {
       <label>Tên tệp ra (ví dụ COIN.OUT)<input class="pfo" value="${esc(p.fileOut || '')}" placeholder="tự nhận từ đề bài"></label></div>
     <p class="muted" style="margin:2px 0 8px">Nếu có tên tệp: học sinh viết nhập/xuất qua tệp hay qua bàn phím (cin/cout, input/print) đều được chấm đúng. Để trống cả hai: hệ thống tự tìm tên tệp .INP/.OUT trong đề bài.</p>
     <p>Ngôn ngữ cho phép: ${['python', 'cpp'].map(l => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="plang" value="${l}" ${(p.langs || ['python', 'cpp']).includes(l) ? 'checked' : ''}>${CODE_LANG[l]}</label>`).join('')}</p>
-    <h4>Ví dụ hiện cho học sinh</h4>${(p.samples?.length ? p.samples : [{ in: "", out: "" }]).map(s => `<div class="sam crow"><label>Nhập<textarea class="si" rows="3">${esc(s.in)}</textarea></label><label>Kết quả<textarea class="so" rows="3">${esc(s.out)}</textarea></label></div>`).join('')}
-    <button class="alt" data-addsam="${i}">+ Thêm ví dụ</button>
-    <h4>Bộ test chấm điểm (học sinh không thấy) — ${(p.tests || []).length} test</h4>
+    <h4>Bộ test chấm điểm (học sinh không thấy) — ${tcount(p)} test</h4>
     <p class="muted">Nạp test từ tệp .zip (một bài): trong zip có một thư mục, thư mục đó chứa các thư mục Test01, Test02… và mỗi thư mục có một tệp nhập (.INP) và một tệp kết quả (.OUT). Cũng nhận nhiều tệp rời (1.in – 1.out, 2.in – 2.out…). Hoặc nhập tay từng test bên dưới.</p>
     <p><input type="file" class="tfile" data-i="${i}" multiple accept=".zip,.in,.inp,.out,.ans,.txt,.input,.output"></p>
     <p><button class="alt" data-tall="${i}.1">Hiện tất cả test</button> <button class="alt" data-tall="${i}.0">Ẩn tất cả test</button></p>
-    ${(p.tests || []).map((t, k) => `<details class="tst" ${t.open ? 'open' : ''}><summary><b>Test ${k + 1}</b> <span class="muted">— nhập ${String(t.in).split('\n').filter(Boolean).length} dòng, kết quả ${String(t.out).split('\n').filter(Boolean).length} dòng · ${pts(p, i)} điểm</span> <button class="red" data-delt="${i}.${k}">✕</button></summary>
-      <div class="crow"><label>Nhập<textarea class="ti" rows="3">${esc(t.in)}</textarea></label><label>Kết quả đúng<textarea class="to" rows="3">${esc(t.out)}</textarea></label><input class="tw" type="hidden" value="${t.w ?? 1}"></div></details>`).join('')}
+    ${p.tests ? p.tests.map((t, k) => `<details class="tst" data-k="${k}" ${t.open ? 'open' : ''}><summary><b>Test ${k + 1}</b> <span class="muted">— ${t.in.length > 3000 ? Math.round(t.in.length / 1000) + ' KB' : String(t.in).split('\n').filter(Boolean).length + ' dòng'} nhập · ${pts(p)} điểm</span> <button class="red" data-delt="${i}.${k}">✕</button></summary><div class="crow tb"></div></details>`).join('')
+      : `<p class="muted">Bộ test đã lưu (${tcount(p)} test) không tải về trình duyệt cho nhẹ máy. <button class="alt" data-loadt="${i}">✏️ Xem / sửa test của bài này</button></p><div class="tmeta">${(p.tmeta || []).map((m, k) => `<span class="tcase">Test ${k + 1}: ${m[0]}→${m[1]} dòng</span>`).join('')}</div>`}
     <button class="alt" data-addt="${i}">+ Thêm test</button></section>`;
 }
 
