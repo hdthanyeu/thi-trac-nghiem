@@ -173,6 +173,7 @@ function editCode(e) {
       <label>Mở lúc (bỏ trống nếu không hẹn)<input type="datetime-local" id="opensAt" value="${local(x.opensAt)}"></label>
       <label>Đóng lúc (bỏ trống nếu không hẹn)<input type="datetime-local" id="closesAt" value="${local(x.closesAt)}"></label></div>
       <p>${chk('monitor', x.monitor, 'Giám sát màn hình (học sinh phải chia sẻ toàn bộ màn hình, rời màn hình bị ghi nhận)')}</p>
+      <p>${chk('shareCode', x.shareCode ?? !x.id, 'Khi hết thời gian, cho học sinh xem code của nhau')}<br>${chk('allowRedo', x.allowRedo ?? !x.id, 'Khi hết thời gian, cho học sinh nộp lại và xem kết quả (không tính vào điểm chính thức)')}</p>
       <p><b>Lớp được thi</b> (không chọn = tất cả)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${(x.classes || []).includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p></div>
       <p id="sumpts" class="muted"></p>
       <div id="probs"></div><div class="card"><button class="alt" id="addp">+ Thêm bài</button> <button class="alt" id="bulkd">📄 Nạp nhiều đề bài (mỗi tệp một bài)</button><input type="file" id="bulkdf" multiple accept=".docx,.doc,.pdf" hidden> <button class="alt" id="bulkz">📦 Nạp test nhiều bài từ 1 zip (mỗi thư mục một bài)</button><input type="file" id="bulkzf" accept=".zip" hidden> <button id="save">Lưu đề</button> <button class="alt" id="cancel">Huỷ</button></div>`;
@@ -183,7 +184,7 @@ function editCode(e) {
     // Lưu lại những gì đang gõ trước khi vẽ lại giao diện
     if ($('#title')) Object.assign(x, { program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value,
       opensAt: $('#opensAt').value ? new Date($('#opensAt').value).getTime() : 0, closesAt: $('#closesAt').value ? new Date($('#closesAt').value).getTime() : 0,
-      monitor: $('#monitor').checked, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value) });
+      monitor: $('#monitor').checked, shareCode: $('#shareCode').checked, allowRedo: $('#allowRedo').checked, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value) });
     problems.forEach((p, i) => {
       const c = document.querySelector(`.prob[data-i="${i}"]`); if (!c) return;
       p.title = c.querySelector('.pt').value; p.statement = c.querySelector('.ps').value;
@@ -280,7 +281,7 @@ function editCode(e) {
       grab();
       const time = id => $(id).value ? new Date($(id).value).getTime() : 0;
       const exam = { id: x.id, kind: 'code', program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value,
-        opensAt: time('#opensAt'), closesAt: time('#closesAt'), monitor: $('#monitor').checked, lobby: x.lobby !== false, open: !!x.open,
+        opensAt: time('#opensAt'), closesAt: time('#closesAt'), monitor: $('#monitor').checked, shareCode: $('#shareCode').checked, allowRedo: $('#allowRedo').checked, lobby: x.lobby !== false, open: !!x.open,
         classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), problems };
       if (JSON.stringify(exam).length > 900000) return alert('Bộ test quá lớn. Hãy bớt dữ liệu hoặc số test.');
       await call('saveExam', { exam }); await home();
@@ -344,9 +345,34 @@ async function gradeLoop(id, all, say) {
   }
 }
 
+// Xuất code của học sinh thành tệp zip: Lớp / Họ tên_mã / BaiN_tên.cpp|py, kèm bảng điểm ketqua.csv
+async function zipCode(id, cls, rows, exam) {
+  const list = rows.filter(r => r.submittedAt && (!cls || r.cls === cls));
+  if (!list.length) return alert('Chưa có bài nộp nào để tải.');
+  if (!window.JSZip) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
+  const zip = new JSZip(), clean = t => String(t || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'x';
+  const ext = { cpp: 'cpp', python: 'py' }, csv = ['Lớp,Mã,Họ tên,Điểm'], btn = $('#zipCode');
+  for (let i = 0; i < list.length; i += 15) {
+    btn.textContent = `Đang gom ${Math.min(i + 15, list.length)}/${list.length}…`;
+    const d = await call('papers', { id, attemptIds: list.slice(i, i + 15).map(r => r.id) });
+    for (const p of d.papers) {
+      const dir = `${clean(p.cls)}/${clean(p.name)}_${clean(p.code)}/`;
+      p.problems.forEach((q, k) => { if (q.code) zip.file(`${dir}Bai${k + 1}_${clean(q.title)}.${ext[q.lang] || 'txt'}`, q.code); });
+      (p.redos || []).forEach((rd, n) => (rd.problems || []).forEach((q, k) => q && q.code && zip.file(`${dir}nop_lai_${n + 1}/Bai${k + 1}.${ext[q.lang] || 'txt'}`, q.code)));
+      csv.push([p.cls, p.code, p.name, p.pending ? 'chờ chấm' : p.score].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','));
+    }
+  }
+  zip.file('ketqua.csv', '\ufeff' + csv.join('\r\n'));
+  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }), a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `code_${clean(exam.title)}${cls ? '_' + clean(cls) : ''}.zip`; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 20000); btn.textContent = '📦 Tải code (zip)';
+}
+
 function codePaperView(id, d, p) {
+  const ids = window.__rowIds || [], at = ids.indexOf(p.id), prev = ids[at - 1], next = ids[at + 1];
   const V = { AC: '✓', WA: '✗ sai', TLE: '⏱ quá giờ', RE: '⚠ lỗi chạy', MLE: '⚠ bộ nhớ', CE: '⚠ biên dịch', EMPTY: 'chưa làm', ERR: '⚠' };
-  app.innerHTML = `<button class="alt" id="back">← Kết quả</button><div class="card"><h2>${esc(p.name)} — ${esc(p.cls)}</h2>
+  app.innerHTML = `<button class="alt" id="back">← Kết quả</button> ${prev ? '<button class="alt" id="pv">← Bạn trước</button>' : ''}${next ? '<button class="alt" id="nx">Bạn sau →</button>' : ''} <button class="alt" id="dl1">⬇ Tải code bài này</button><div class="card"><h2>${esc(p.name)} — ${esc(p.cls)}</h2>
+    ${(p.redos || []).length ? `<p class="muted">Học sinh đã nộp lại ${p.redos.length} lần (không tính điểm chính thức): ${p.redos.map(r => `${r.score}/${r.max} lúc ${when(r.at)}`).join('; ')}</p>` : ''}
     <p>Điểm hiện tại: <b>${p.pending ? 'chờ chấm' : p.score}</b>${p.edited ? ` (điểm gốc ${p.original?.score ?? ''}; sửa lúc ${when(p.edited.at)}: ${esc(p.edited.note)})` : ''}</p></div>` +
     p.problems.map((q, k) => `<section class="card"><b>Bài ${k + 1}. ${esc(q.title)}</b> ${q.tests ? `— đạt ${q.passed}/${q.total} test (${CODE_LANG[q.lang] || ''})` : ''}
       <div class="tests">${(q.tests || []).map((t, n) => `<span class="tcase">Test ${n + 1}: ${V[t.v] || t.v}${t.t ? ' · ' + t.t + 's' : ''}</span>`).join('')}</div>
@@ -355,6 +381,13 @@ function codePaperView(id, d, p) {
     <label>Lý do chỉnh sửa (bắt buộc)<input id="note" maxlength="300"></label><button id="saveEdit">Lưu điểm</button></div>`;
   scrollTo(0, 0);
   $('#back').onclick = guard(() => results(id));
+  if (prev) $('#pv').onclick = guard(() => paper(id, prev)); if (next) $('#nx').onclick = guard(() => paper(id, next));
+  $('#dl1').onclick = guard(async () => {
+    if (!window.JSZip) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
+    const zip = new JSZip(), ext = { cpp: 'cpp', python: 'py' }, nm = t => String(t || '').replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 60) || 'x';
+    p.problems.forEach((q, k) => q.code && zip.file(`Bai${k + 1}_${nm(q.title)}.${ext[q.lang] || 'txt'}`, q.code));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(await zip.generateAsync({ type: 'blob' })); a.download = `${nm(p.cls)}_${nm(p.name)}.zip`; a.click();
+  });
   $('#saveEdit').onclick = guard(async () => {
     if (!$('#note').value.trim()) return alert('Hãy ghi lý do chỉnh sửa.');
     await call('editResult', { id, attemptId: p.id, score: $('#score').value, note: $('#note').value });

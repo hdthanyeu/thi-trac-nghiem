@@ -395,6 +395,24 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   assert.equal(fin3.result.hidden, true); await call('gradeBg', i3);
   const rc3 = (await call('results', { token: T, id: mk3.id })).rows[0]; assert.equal(rc3.score, 10, 'bài 1 giữ mã đã nộp (6) + bài 2 (4) = 10');
   await call('deleteExam', { token: T, id: mk3.id }).catch(() => {});
+  // Xem lại bài, xem code của bạn, nộp lại sau khi hết giờ
+  const mk4 = await call('saveExam', { token: T, exam: { kind: 'code', title: 'Chia sẻ', subject: 'Tin', open: true, lobby: false, classes: ['11B', '12A1'], duration: 30, monitor: false, shareCode: true, allowRedo: true, problems: [
+    { title: 'A', statement: 'x', points: 10, tests: [{ in: '3\n', out: '9\n' }, { in: '4\n', out: '16\n' }] }] } });
+  const s4 = await call('start', { examId: mk4.id, name: 'Lê Văn Cường', cls: '11B', device: 'device-m4' }); assert.equal(s4.code, 200, JSON.stringify(s4));
+  const i4 = { examId: mk4.id, attemptId: s4.attemptId, key: s4.key };
+  await call('submit', { ...i4, answers: [{ lang: 'python', code: 'print(0)' }] });
+  assert.ok((await call('mine', i4)).problems[0].code.includes('print(0)'), 'xem lại bài của mình');
+  let ai = await call('afterInfo', i4); assert.equal(ai.share, false); assert.equal(ai.redo, false, 'chưa hết giờ thì chưa nộp lại/xem code');
+  assert.notEqual((await call('codeList', i4)).code, 200); assert.notEqual((await call('redoSubmit', { ...i4, answers: [] })).code, 200);
+  await call('toggleOpen', { token: T, id: mk4.id, open: false }).catch(() => {}); 
+  const ex4 = await call('getExam', { token: T, id: mk4.id });
+  await call('saveExam', { token: T, exam: { ...ex4.exam, open: false } });
+  ai = await call('afterInfo', i4); assert.equal(ai.share, true); assert.equal(ai.redo, true, 'hết giờ thì được');
+  await call('gradeBg', i4);
+  const rd = await call('redoSubmit', { ...i4, answers: [{ lang: 'python', code: 'print(int(input())**2)' }] });
+  assert.equal(rd.score, 10); assert.equal(rd.official, false);
+  const off = (await call('results', { token: T, id: mk4.id })).rows[0]; assert.equal(off.score, 0, 'nộp lại không đổi điểm chính thức');
+  assert.equal((await call('papers', { token: T, id: mk4.id, attemptIds: [s4.attemptId] })).papers[0].redos.length, 1);
   // Giáo viên: kết quả, xem bài, thu bài chờ chấm
   const rs = await call('results', { token: T, id: mk.id });
   assert.equal(rs.rows.length, 2);

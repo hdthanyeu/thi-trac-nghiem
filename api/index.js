@@ -60,8 +60,11 @@ const subjectOk = (subs, subject) => !norm(subject) || subs.has(norm(subject));
 async function canSeeAnswers(exam) {
   if (exam.mode === 'practice' || exam.showAnswers === 'now') return true;
   if (exam.showAnswers !== 'all') return false;
+  return examEnded(exam);
+}
+// Đề đã hết thời gian: giáo viên đóng đề, quá giờ đóng, hoặc mọi học sinh trong danh sách đã nộp
+async function examEnded(exam) {
   if (!exam.open || (exam.closesAt && Date.now() > exam.closesAt)) return true;
-  // "Khi tất cả thi xong": mọi học sinh trong danh sách các lớp dự thi đã nộp
   const [classes, attAll, res] = await Promise.all([classesNow(), allH('att:' + exam.id), allH('res:' + exam.id)]);
   const att = Object.values(attAll);
   for (const a of att) if (!res[a.id] && expired(a)) res[a.id] = await finish(exam, a);
@@ -108,8 +111,12 @@ const total = e => isCode(e) ? e.problems.length : Object.values(drawCounts(e)).
 
 // ---- Đề lập trình: bộ test lưu riêng (không gửi cho học sinh), chấm qua máy chấm Judge0 ----
 const judgeCfg = () => cached('judgecfg', async () => {
-  const s = await getH('settings', 'judge') || {};
-  return { url: s.url || process.env.JUDGE0_URL || 'https://ce.judge0.com', key: s.key || process.env.JUDGE0_KEY || '' };
+  const st = await getH('settings', 'judge') || {}, url = st.url || process.env.JUDGE0_URL || 'https://ce.judge0.com';
+  const known = await getH('settings', 'langids') || {};
+  const ids = known.url === url ? { python: known.python, cpp: known.cpp } : {};
+  // Nhớ mã ngôn ngữ của máy chấm để lần sau không phải hỏi lại
+  const onId = (lang, id) => { if (ids[lang] === id) return; ids[lang] = id; setH('settings', 'langids', { url, ...ids }).catch(() => {}); };
+  return { url, key: st.key || process.env.JUDGE0_KEY || '', ids, onId };
 });
 async function judged(f) {
   try { return await f(await judgeCfg()); }
@@ -404,8 +411,8 @@ const student = {
   async run(b) {
     const { att, exam } = await getAttempt(b);
     need(isCode(exam), 'Đề này không có chạy thử.');
-    need(!(await getH('res:' + exam.id, att.id)), 'Em đã nộp bài rồi.');
-    need(!att.deadline || Date.now() <= att.deadline + 30000, 'Đã hết giờ.');
+    if (await getH('res:' + exam.id, att.id)) need(exam.allowRedo === true && await examEnded(exam), 'Em đã nộp bài rồi.');
+    else need(!att.deadline || Date.now() <= att.deadline + 30000, 'Đã hết giờ.');
     const p = exam.problems[Number(b.pi)];
     need(p, 'Không có bài này.');
     const lang = p.langs.includes(b.lang) ? b.lang : p.langs[0];
@@ -423,6 +430,49 @@ const student = {
   async submit(b) {
     const { att, exam } = await getAttempt(b);
     return { result: await resultFor(exam, att, await finish(exam, att, b.answers, '', false)) };
+  },
+
+  // Sau khi nộp: xem lại bài của mình; khi hết giờ: xem code của các bạn, nộp lại (không tính điểm chính thức)
+  async afterInfo(b) {
+    const { att, exam } = await getAttempt(b);
+    need(isCode(exam) && await getH('res:' + exam.id, att.id), 'Em chưa nộp bài.');
+    const end = (exam.shareCode === true || exam.allowRedo === true) && await examEnded(exam);
+    return { share: end && exam.shareCode === true, redo: end && exam.allowRedo === true };
+  },
+  async mine(b) {
+    const { att, exam } = await getAttempt(b), res = await getH('res:' + exam.id, att.id);
+    need(isCode(exam) && res, 'Em chưa nộp bài.');
+    return { name: att.name, cls: att.cls, problems: exam.problems.map((p, i) => ({ title: p.title, lang: res.answers?.[i]?.lang || '', code: res.answers?.[i]?.code || '' })) };
+  },
+  async codeList(b) {
+    const { att, exam } = await getAttempt(b);
+    need(isCode(exam) && exam.shareCode === true && await getH('res:' + exam.id, att.id) && await examEnded(exam), 'Chưa xem được code của các bạn.');
+    const [all, res] = [await allH('att:' + exam.id), await allH('res:' + exam.id)];
+    return { list: Object.values(all).filter(a => res[a.id] && a.id !== att.id).map(a => ({ id: a.id, name: a.name, cls: a.cls })).sort((x, y) => x.cls.localeCompare(y.cls) || x.name.localeCompare(y.name, 'vi')) };
+  },
+  async codeView(b) {
+    const { att, exam } = await getAttempt(b);
+    need(isCode(exam) && exam.shareCode === true && await getH('res:' + exam.id, att.id) && await examEnded(exam), 'Chưa xem được code của các bạn.');
+    const t = await getH('att:' + exam.id, String(b.target)), r = t && await getH('res:' + exam.id, t.id);
+    need(r, 'Bạn này chưa nộp bài.');
+    return { name: t.name, cls: t.cls, problems: exam.problems.map((p, i) => ({ title: p.title, lang: r.answers?.[i]?.lang || '', code: r.answers?.[i]?.code || '' })) };
+  },
+  async redoStart(b) {
+    const { att, exam } = await getAttempt(b);
+    need(isCode(exam) && exam.allowRedo === true && await getH('res:' + exam.id, att.id) && await examEnded(exam), 'Chưa nộp lại được.');
+    const list = await getH('redo:' + exam.id, att.id) || [], last = list[list.length - 1] || await getH('res:' + exam.id, att.id);
+    return { problems: publicProblems(exam), answers: last.answers || [], count: list.length };
+  },
+  // Nộp lại: chấm ngay và cho học sinh xem kết quả, nhưng không đổi điểm chính thức
+  async redoSubmit(b) {
+    const { att, exam } = await getAttempt(b);
+    need(isCode(exam) && exam.allowRedo === true && await getH('res:' + exam.id, att.id) && await examEnded(exam), 'Chưa nộp lại được.');
+    const list = await getH('redo:' + exam.id, att.id) || [];
+    need(!list.length || Date.now() - list[list.length - 1].at > 8000, 'Em chờ vài giây rồi nộp lại.', 429);
+    const clean = cleanCode(exam, b.answers), g = await gradeCode(exam, clean);
+    list.push({ at: Date.now(), score: g.score, raw: g.raw, max: g.max, answers: clean });
+    await setH('redo:' + exam.id, att.id, list.slice(-20));
+    return { score: g.score, max: exam.scoring === 'sum' ? g.max : 10, official: false, detail: g.detail.map(d => ({ title: d.title, lang: d.lang, passed: d.passed, total: d.total, tests: d.tests.map(t => ({ v: t.v, t: t.t })), compile: d.compile })) };
   },
 
   // Nộp riêng từng bài trong đề nhiều bài: khoá bài đó lại, rồi chọn bài tiếp theo
@@ -486,7 +536,7 @@ async function regradeCode(exam, att, res, rev) {
   return out;
 }
 
-const clearExam = id => redis('DEL', 'runat:' + id, 'wait:' + id, 'att:' + id, 'res:' + id, 'ps:' + id, 'ans:' + id, 'vio:' + id, 'stu:' + id);
+const clearExam = id => redis('DEL', 'runat:' + id, 'wait:' + id, 'att:' + id, 'res:' + id, 'ps:' + id, 'redo:' + id, 'ans:' + id, 'vio:' + id, 'stu:' + id);
 
 // Tên tệp vào/ra của đề (ví dụ COIN.INP, COIN.OUT): giáo viên điền, hoặc tự nhận từ đề bài
 function fileNames(p) {
@@ -527,7 +577,7 @@ async function saveCodeExam(e) {
   const out = { id: old?.id || randomUUID().slice(0, 8), createdAt: old?.createdAt || Date.now(), kind: 'code',
     title: String(e.title).trim(), subject: String(e.subject || ''), ...groupOf(e), mode: 'exam',
     duration: num(e.duration, 45, 0, 600), classes: (e.classes || []).map(String), open: !!e.open, lobby: e.lobby !== false,
-    scoring: 'sum', monitor: !!e.monitor, allowPhone: false, showAnswers: 'never', opensAt: num(e.opensAt, 0, 0, 1e15), closesAt: num(e.closesAt, 0, 0, 1e15),
+    scoring: 'sum', shareCode: e.shareCode === true, allowRedo: e.allowRedo === true, monitor: !!e.monitor, allowPhone: false, showAnswers: 'never', opensAt: num(e.opensAt, 0, 0, 1e15), closesAt: num(e.closesAt, 0, 0, 1e15),
     maxViolations: count(e.maxViolations) ?? 2, problems, questions: [], images: {}, points: { mc: 0, tf: 0, sa: 0 }, pick: {} };
   out.hold = lobbyOn(out) && (out.open && !old?.open ? true : !!old?.hold);
   if (out.open && !old?.open && out.opensAt && out.opensAt < Date.now() - 12 * 3600000) out.opensAt = 0;
@@ -716,9 +766,11 @@ const admin = {
   async papers({ id, attemptIds }) {
     const exam = await getH('exams', id); need(exam, 'Không có đề.');
     const [att, res] = [await allH('att:' + id), await allH('res:' + id)];
+    const redoAll = isCode(exam) ? await allH('redo:' + id) : {};
     if (isCode(exam)) return { title: exam.title, subject: exam.subject, kind: 'code', papers: (attemptIds || []).slice(0, 40).map(String).filter(i => att[i] && res[i]).map(i => {
       const a = att[i], r = res[i];
       return { id: i, name: a.name, cls: a.cls, code: a.code, startedAt: a.startedAt, submittedAt: r.at, score: r.score, raw: r.raw, max: r.max, pending: !!r.pending, edited: r.edited || null,
+        redos: (redoAll[i] || []).map(x => ({ at: x.at, score: x.score, max: x.max, problems: x.answers?.map(a => a ? { lang: a.lang, code: a.code } : null) })),
         problems: exam.problems.map((p, k) => ({ title: p.title, lang: r.answers?.[k]?.lang || '', code: r.answers?.[k]?.code || '', ...(r.detail?.[k] ? { passed: r.detail[k].passed, total: r.detail[k].total, tests: r.detail[k].tests, compile: r.detail[k].compile } : {}) })) };
     }) };
     const papers = (attemptIds || []).slice(0, 40).map(String).filter(i => att[i] && res[i]).map(i => {

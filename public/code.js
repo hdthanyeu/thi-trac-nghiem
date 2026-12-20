@@ -47,9 +47,9 @@ function hintFn(lang) {
 }
 
 function codeUI() {
-  const done = new Set(S.submitted || []); let cur = 0, busy = false, view = 'split', fs = +store.get('cfs') || 15, zm = +store.get('czm') || 100, cm = null;
+  const redo = !!S.redo, done = new Set(redo ? [] : S.submitted || []); let cur = 0, busy = false, view = 'split', fs = +store.get('cfs') || 15, zm = +store.get('czm') || 100, cm = null;
   const probs = S.problems;
-  const saveLocal = () => { dirty = true; store.set('ans:' + S.attemptId, answers); };
+  const saveLocal = () => { if (redo) return; dirty = true; store.set('ans:' + S.attemptId, answers); };
   const entry = i => answers[i] ||= { lang: probs[i].langs[0], code: TEMPLATE[probs[i].langs[0]] || '' };
   const stdins = probs.map(p => p.samples?.[0]?.in || '');
   const modeOf = l => l === 'cpp' ? 'text/x-c++src' : 'python';
@@ -63,7 +63,7 @@ function codeUI() {
       <button class="mini" id="mx2" title="Phóng to khung code / thu về">⛶</button></div>
       <div class="cscroll ccol"><div id="nextbox" class="nextbox" hidden></div><div id="edwrap" class="edwrap"><textarea id="src" class="src" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea></div>
         <div class="cbot"><label>Dữ liệu nhập khi chạy thử<textarea id="stdin" class="stdin" spellcheck="false"></textarea></label>
-        <div class="crow"><button id="run">▶ Chạy thử</button>${probs.length > 1 ? '<button id="subp">Nộp bài này</button><button id="submit" class="alt">Kết thúc bài thi</button>' : '<button id="submit" class="alt">Nộp bài</button>'}</div>
+        <div class="crow"><button id="run">▶ Chạy thử</button>${redo ? '<button id="submit">Nộp lại (không tính điểm chính thức)</button><button id="exit" class="alt">Thoát</button>' : probs.length > 1 ? '<button id="subp">Nộp bài này</button><button id="submit" class="alt">Kết thúc bài thi</button>' : '<button id="submit" class="alt">Nộp bài</button>'}</div>
         <pre class="cout" id="out">Kết quả chạy thử sẽ hiện ở đây.</pre></div></div></section></div>`;
   const setView = v => { view = v; $('#cw').className = 'codewrap v-' + v; $('#mx1').textContent = v === 'stmt' ? '🗗' : '⛶'; $('#mx2').textContent = v === 'code' ? '🗗' : '⛶'; cm && setTimeout(() => cm.refresh(), 30); };
   $('#mx1').onclick = () => setView(view === 'stmt' ? 'split' : 'stmt');
@@ -169,6 +169,16 @@ function codeUI() {
     catch (e) { $('#subp').disabled = false; alert(e.message); }
   };
   const show_tabs = () => app.querySelectorAll('[data-p]').forEach(b => b.textContent = `Bài ${+b.dataset.p + 1}${done.has(+b.dataset.p) ? ' ✓' : ''}`);
+  if (redo) {
+    $('#exit').onclick = () => showResult(window.__codeR);
+    $('#submit').onclick = async () => {
+      if (!confirm('Nộp lại để máy chấm kiểm tra? Kết quả lần này chỉ để em tham khảo, không tính vào điểm chính thức.')) return;
+      const b = $('#submit'); b.disabled = true; $('#out').className = 'cout'; $('#out').textContent = '⏳ Đang chấm…';
+      try { const r = await api('redoSubmit', { ...ids(), answers }); app.innerHTML = codeRedoResult(r); $('#again').onclick = () => startRedo(); $('#exit').onclick = () => showResult(window.__codeR); }
+      catch (e) { b.disabled = false; $('#out').className = 'cout bad'; $('#out').textContent = e.message; }
+    };
+    show(0); loadCM().then(ok => { if (ok && $('#src')) makeCM(entry(cur), probs[cur]); }); return;
+  }
   $('#submit').onclick = () => {
     const left = probs.filter((_, i) => !done.has(i) && !answers[i]?.code?.trim()).length;
     const ok = confirm(left ? `Còn ${left} bài chưa viết. Vẫn nộp bài?` : 'Em chắc chắn nộp bài? Sau khi nộp không sửa được.');
@@ -181,6 +191,41 @@ function codeUI() {
 }
 
 function codeResult(r) {
+  window.__codeR = r;
   return `<div class="card"><h2>Đã nộp bài</h2><p>${esc(r.name)} — ${esc(r.cls)}</p>${r.reason === 'violation' ? '<p class="err">Bài bị thu tự động do em rời màn hình thi quá số lần cho phép.</p>' : ''}
-    <p>Bài làm của em đã được ghi nhận. Giáo viên sẽ công bố kết quả sau.</p><button class="alt" id="home">Về trang chủ</button></div>`;
+    <p>Bài làm của em đã được ghi nhận. Giáo viên sẽ công bố kết quả sau.</p>
+    <div class="crow"><button id="seeMine" class="alt">👁 Xem lại bài làm của em</button><span id="after"></span></div>
+    <button class="alt" id="home">Về trang chủ</button></div>`;
+}
+// Các nút sau khi nộp bài: xem bài mình, xem code của các bạn, nộp lại (chỉ hiện khi đã hết giờ nếu giáo viên bật)
+async function codeAfterUI() {
+  const back = () => showResult(window.__codeR);
+  const codeCards = (title, d) => `<div class="card"><button class="alt" id="bk">← Quay lại</button><h2>${esc(title)}</h2><p>${esc(d.name)} — ${esc(d.cls)}</p></div>` +
+    d.problems.map((p, i) => `<section class="card"><b>Bài ${i + 1}. ${esc(p.title)}</b> <span class="muted">${LANG[p.lang] || ''}</span><pre class="cout">${esc(p.code || '(bỏ trống)')}</pre></section>`).join('');
+  const bind = fn => { $('#bk').onclick = fn; scrollTo(0, 0); };
+  $('#seeMine').onclick = async () => { try { app.innerHTML = codeCards('Bài làm của em', await api('mine', ids())); bind(back); } catch (e) { alert(e.message); } };
+  let info; try { info = await api('afterInfo', ids()); } catch { return; }
+  const box = $('#after'); if (!box) return;
+  if (info.share) { box.innerHTML += '<button class="alt" id="seeAll">👥 Xem code của các bạn</button> '; $('#seeAll').onclick = async () => {
+    try {
+      const { list } = await api('codeList', ids());
+      app.innerHTML = `<div class="card"><button class="alt" id="bk">← Quay lại</button><h2>Code của các bạn</h2>${list.length ? list.map(x => `<button class="alt" data-t="${x.id}" style="margin:4px">${esc(x.name)} (${esc(x.cls)})</button>`).join('') : '<p>Chưa có bạn nào nộp bài.</p>'}</div>`; bind(back);
+      app.querySelectorAll('[data-t]').forEach(b => b.onclick = async () => { try { const d = await api('codeView', { ...ids(), target: b.dataset.t }); app.innerHTML = codeCards('Code của bạn', d); bind(back); } catch (e) { alert(e.message); } });
+    } catch (e) { alert(e.message); } }; }
+  if (info.redo) { box.innerHTML += '<button id="redoBtn">🔁 Nộp lại (không tính điểm chính thức)</button>'; $('#redoBtn').onclick = startRedo; }
+}
+async function startRedo() {
+  try {
+    const d = await api('redoStart', ids());
+    S = { ...S, kind: 'code', mode: 'redo', redo: true, problems: d.problems, submitted: [] }; answers = d.answers.map(a => a || null);
+    document.body.classList.remove('home'); codeUI(); scrollTo(0, 0);
+  } catch (e) { alert(e.message); }
+}
+function codeRedoResult(r) {
+  const chip = t => { const v = VERDICT[t.v] || VERDICT.ERR; return `<span class="chip ${v[1]}" title="${v[0]}">${t.v}</span>`; };
+  return `<div class="card"><h2>Kết quả nộp lại</h2><p class="muted">Lần nộp lại này chỉ để em tham khảo, không tính vào điểm chính thức.</p><p>Điểm lần này</p><div class="score">${r.score}<small> / ${r.max}</small></div>
+    <button id="again">Sửa và nộp lại</button> <button class="alt" id="exit">Thoát</button></div>` +
+    r.detail.map((d, i) => `<div class="card"><b>Bài ${i + 1}. ${esc(d.title)}</b> — đạt ${d.passed}/${d.total} test ${d.lang ? '(' + LANG[d.lang] + ')' : ''}
+      <div class="tests">${d.tests.map((t, k) => `<span class="tcase">Test ${k + 1} ${chip(t)}</span>`).join('')}</div>
+      ${d.compile ? `<pre class="cout bad">${esc(d.compile)}</pre>` : ''}</div>`).join('');
 }
