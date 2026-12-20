@@ -292,15 +292,18 @@ function editCode(e) {
         classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), problems };
       // Mỗi bài tải bộ test lên riêng (chỉ bài nào có thay đổi), rồi mới lưu đề nên không bị giới hạn dung lượng
       const btn = $('#save'); const label = btn?.textContent;
-      for (let i = 0; i < problems.length; i++) {
-        const p = problems[i];
-        if (!p.tests || (p.tk && p._sig === sig(p.tests))) continue;
-        if (btn) btn.textContent = `Đang tải bộ test bài ${i + 1}/${problems.length}…`;
+      // Nén gzip rồi tải các bài lên song song: nhanh hơn nhiều so với gửi lần lượt
+      const todo = problems.map((p, i) => ({ p, i })).filter(({ p }) => p.tests && !(p.tk && p._sig === sig(p.tests)));
+      let done = 0; const show = () => { if (btn) btn.textContent = `Đang tải bộ test ${done}/${todo.length} bài…`; }; show();
+      const up = async ({ p, i }) => {
         const key = 'k' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-5);
-        await call('putTests', { key, tests: p.tests.map(t => ({ in: t.in, out: t.out, w: t.w })) }).catch(e => { if (btn) btn.textContent = label; throw new Error(`Bài ${i + 1}: ${e.message}`); });
-        p.tk = key; p._sig = sig(p.tests);
-      }
-      const slim = { ...exam, problems: problems.map(({ tests, _sig, tmeta, samples, ...p }) => p) };
+        const tests = p.tests.map(t => ({ in: t.in, out: t.out, w: t.w }));
+        const r = await call('putTests', { key, ...(await gzip(tests)) }).catch(e => { throw new Error(`Bài ${i + 1}: ${e.message}`); });
+        p.tk = key; p.tmeta = r.tmeta; p._sig = sig(p.tests); done++; show();
+      };
+      try { let next = 0; await Promise.all(Array.from({ length: Math.min(3, todo.length) }, async () => { while (next < todo.length) await up(todo[next++]); })); }
+      catch (e) { if (btn) btn.textContent = label; throw e; }
+      const slim = { ...exam, problems: problems.map(({ tests, _sig, samples, ...p }) => p) };
       if (JSON.stringify(slim).length > 4000000) { if (btn) btn.textContent = label; return alert('Phần đề bài (Word/hình) quá lớn, hãy bớt tệp hoặc bỏ tick "Giữ nguyên định dạng".'); }
       try { await call('saveExam', { exam: slim }); } finally { if (btn) btn.textContent = label; }
       await home();
@@ -311,6 +314,12 @@ function editCode(e) {
 
 const newProblem = () => ({ title: '', statement: '', langs: ['python', 'cpp'], timeLimit: 2, memLimit: 256, points: 10, cmp: 'lines', tests: [{ in: '', out: '', w: 1 }] });
 
+const gzip = async tests => {
+  if (typeof CompressionStream === 'undefined') return { tests };
+  const buf = new Uint8Array(await new Response(new Blob([JSON.stringify(tests)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+  let bin = ''; for (let i = 0; i < buf.length; i += 32768) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 32768));
+  return { gz: btoa(bin) };
+};
 const hasTests = p => p.tests ? p.tests.some(t => t.in || t.out) : (p.tmeta || []).length > 0;
 const tcount = p => p.tests ? p.tests.length : (p.tmeta || []).length;
 const pts = p => { const n = Math.max(1, p.tests ? p.tests.reduce((a, t) => a + (Number(t.w) || 1), 0) : (p.tmeta || []).reduce((a, m) => a + (Number(m[2]) || 1), 0)); return +((Number(p.points) || 10) / n).toFixed(3); };

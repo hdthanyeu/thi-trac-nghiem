@@ -1,3 +1,4 @@
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import '../public/parser.js';
 import { redis, getH, setH, allH, pipe } from '../lib/store.js';
@@ -124,7 +125,10 @@ async function judged(f) {
   catch (e) { if (e instanceof JudgeError) throw new Fail(e.message, 503); throw e; }
 }
 // Bộ test mỗi bài lưu riêng (khoá tst:<tk>) để không vướng giới hạn kích thước; đề cũ vẫn đọc từ code:<id>
-const testsFor = (exam, p) => cached('ct:' + (p.tk || exam.id + ':' + p.id), async () => p.tk ? JSON.parse(await redis('GET', 'tst:' + p.tk) || '[]') : (JSON.parse(await redis('GET', 'code:' + exam.id) || '{}')[p.id] || []));
+// Bộ test lưu nén gzip (base64, tiền tố gz:) nên nhỏ hơn nhiều lần, ghi/đọc Redis nhanh; vẫn đọc được dạng JSON cũ
+const packT = list => 'gz:' + gzipSync(JSON.stringify(list), { level: 6 }).toString('base64');
+const unpackT = raw => !raw ? [] : raw.startsWith('gz:') ? JSON.parse(gunzipSync(Buffer.from(raw.slice(3), 'base64')).toString()) : JSON.parse(raw);
+const testsFor = (exam, p) => cached('ct:' + (p.tk || exam.id + ':' + p.id), async () => p.tk ? unpackT(await redis('GET', 'tst:' + p.tk)) : (JSON.parse(await redis('GET', 'code:' + exam.id) || '{}')[p.id] || []));
 const metaOf = list => list.map(t => [String(t.in).split('\n').filter(Boolean).length, String(t.out).split('\n').filter(Boolean).length, t.w ?? 1]);
 const cleanTests = (list, num) => (Array.isArray(list) ? list : []).slice(0, 100).map(t => ({ in: String(t.in ?? '').replace(/\r/g, ''), out: String(t.out ?? '').replace(/\r/g, ''), w: num(t.w, 1, 0, 100) || 1 }));
 const codeLayout = e => e.problems.map((_, i) => ({ qi: i, order: [] }));
@@ -614,11 +618,12 @@ async function saveCodeExam(e) {
     let tk = /^[\w-]{8,30}$/.test(p.tk || '') ? p.tk : '', tmeta = [];
     if (!tk) {
       const list = cleanTests(p.tests, num); need(list.length, 'Bài ' + (i + 1) + ' chưa có bộ test.');
-      const raw = JSON.stringify(list); need(raw.length < 950000, 'Bài ' + (i + 1) + ' có bộ test quá lớn (hơn 900 KB). Hãy bớt dữ liệu hoặc số test.');
+      const raw = packT(list); need(raw.length < 950000, 'Bài ' + (i + 1) + ' có bộ test quá lớn. Hãy bớt dữ liệu hoặc số test.');
       tk = randomUUID().replace(/-/g, '').slice(0, 16); await redis('SET', 'tst:' + tk, raw); tmeta = metaOf(list);
     } else {
       const same = old?.problems?.find(q => q.tk === tk && q.tmeta);
-      if (same) tmeta = same.tmeta; else { const raw = await redis('GET', 'tst:' + tk); need(raw, 'Bài ' + (i + 1) + ': bộ test chưa được tải lên, hãy thử lưu lại.'); tmeta = metaOf(JSON.parse(raw)); }
+      if (same) tmeta = same.tmeta; else if (Array.isArray(p.tmeta) && p.tmeta.length && p.tmeta.length <= 100) tmeta = p.tmeta.map(m => [Number(m[0]) || 0, Number(m[1]) || 0, Number(m[2]) || 1]);
+      else { const raw = await redis('GET', 'tst:' + tk); need(raw, 'Bài ' + (i + 1) + ': bộ test chưa được tải lên, hãy thử lưu lại.'); tmeta = metaOf(unpackT(raw)); }
     }
     keys.push(tk);
     const langs = ['python', 'cpp'].filter(l => (p.langs || []).includes(l));
@@ -750,13 +755,14 @@ const admin = {
     return { count: list.length };
   },
   // Tải bộ test của MỘT bài lên trước khi lưu đề (mỗi bài một yêu cầu nhỏ, tránh quá giới hạn dung lượng)
-  async putTests({ key, tests }) {
+  async putTests({ key, tests, gz }) {
     need(/^[\w-]{8,30}$/.test(key || ''), 'Khoá bộ test không hợp lệ.');
+    if (typeof gz === 'string') { try { tests = JSON.parse(gunzipSync(Buffer.from(gz, 'base64'), { maxOutputLength: 60e6 }).toString()); } catch { throw new Fail('Dữ liệu test nén bị lỗi.'); } }
     const list = cleanTests(tests, (v, d, lo, hi) => { const n = Number(v); return v !== '' && v != null && n >= lo ? Math.min(n, hi) : d; });
     need(list.length, 'Bộ test trống.');
-    const raw = JSON.stringify(list); need(raw.length < 950000, 'Bộ test của bài này quá lớn (hơn 900 KB). Hãy bớt dữ liệu hoặc số test.');
+    const raw = packT(list); need(raw.length < 950000, 'Bộ test của bài này quá lớn. Hãy bớt dữ liệu hoặc số test.');
     await redis('SET', 'tst:' + key, raw);
-    return { n: list.length };
+    return { n: list.length, tmeta: metaOf(list) };
   },
   async uploadPage({ key, n, data }) {
     need(/^[\w-]{8,30}$/.test(key || '') && Number.isInteger(n) && n >= 0 && n < 12, 'Trang không hợp lệ.');

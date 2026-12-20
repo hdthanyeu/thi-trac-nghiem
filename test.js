@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 process.env.MEMORY_DB = '1'; process.env.ADMIN_PASSWORD = 'matkhauthu1';
 const { default: handler } = await import('./api/index.js');
@@ -372,7 +373,7 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   assert.equal((await call('gradeBg', ids)).code, 200); // chấm ngầm
   const rc1 = (await call("results", { token: T, id: mk.id })).rows.find(r => r.id === st.attemptId);
   assert.equal(rc1.score, 7.5, 'bài 1 đủ 3/3 (5 điểm), bài 2 được 1/2 (2.5 điểm) → 7.5'); assert.ok(!rc1.pending);
-  assert.ok(!JSON.stringify(sub.result).includes('16'), 'kết quả không lộ dữ liệu test');
+  assert.ok(!/"(in|out|tests|fails)"/.test(JSON.stringify(sub.result)), 'kết quả không lộ dữ liệu test');
   assert.equal((await call('run', { ...ids, pi: 0, lang: 'python', code: 'print(1)' })).code, 400, 'đã nộp thì không chạy thử nữa');
   // Học sinh khác: vòng lặp vô hạn bị TLE, bài bỏ trống
   const st2 = await call('start', { examId: mk.id, name: 'Trần Thị Bình', cls: '12A1', device: 'device-code2' });
@@ -440,7 +441,7 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   }
   const mk7 = await call('saveExam', { token: T, exam: { kind: 'code', title: 'Năm bài', subject: 'Tin', open: true, classes: [], duration: 30, problems: pr5 } }); assert.ok(mk7.id, JSON.stringify(mk7).slice(0, 200));
   const g7 = await call('getExam', { token: T, id: mk7.id }); assert.equal(g7.exam.problems.length, 5); assert.equal(g7.exam.problems[4].tmeta.length, 20); assert.equal(g7.exam.problems[4].tests, undefined); assert.equal((await call('getTests', { token: T, id: mk7.id, pid: g7.exam.problems[4].id })).tests.length, 20);
-  assert.notEqual((await call('putTests', { token: T, key: 'toolargekey1', tests: Array.from({ length: 100 }, () => ({ in: 'x'.repeat(12000), out: '1' })) })).code, 200, 'một bài quá lớn thì báo');
+  assert.notEqual((await call('putTests', { token: T, key: 'toolargekey1', tests: Array.from({ length: 100 }, () => ({ in: randomBytes(9000).toString('hex'), out: '1' })) })).code, 200, 'một bài quá lớn thì báo');
   assert.notEqual((await call('saveExam', { token: T, exam: { kind: 'code', title: 'Lỗi', subject: 'Tin', problems: [{ title: 'A', statement: 'x', tk: 'chuatailen123' }] } })).code, 200, 'khoá test chưa tải lên thì báo');
   // Đề ôn tập lập trình: nộp nhiều lần, chấm ngay
   const mk6 = await call('saveExam', { token: T, exam: { kind: 'code', mode: 'practice', title: 'Ôn tập code', subject: 'Tin', open: true, classes: [], duration: 30, showTests: true, problems: [
