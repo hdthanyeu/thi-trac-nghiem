@@ -129,7 +129,7 @@ const total = e => isCode(e) ? e.problems.length : Object.values(drawCounts(e)).
 
 // ---- Đề lập trình: bộ test lưu riêng (không gửi cho học sinh), chấm qua máy chấm Judge0 ----
 const judgeCfg = () => cached('judgecfg', async () => {
-  const st = await getH('settings', 'judge') || {}, urls = String(st.url || process.env.JUDGE0_URL || 'https://ce.judge0.com').split(/[\s,;]+/).filter(u => /^https?:\/\//.test(u)).map(u => u.replace(/\/+$/, '')), url = urls[0];
+  const st = await getH('settings', 'judge') || {}, urls = String(st.url || process.env.JUDGE0_URL || 'https://ce.judge0.com').split(/[\s,;]+/).filter(u => /^https?:\/\//.test(u)).map(u => u.replace(/\/+$/, '')).map(u => /^https?:\/\/(api\.)?onlinecompiler\.io(\/api)?(\/judge0)?$/i.test(u) ? 'https://api.onlinecompiler.io/api/judge0' : u), url = urls[0];
   const known = await getH('settings', 'langids') || {};
   const ids = known.url === url ? { python: known.python, cpp: known.cpp } : {};
   // Nhớ mã ngôn ngữ của máy chấm để lần sau không phải hỏi lại
