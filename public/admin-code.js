@@ -116,7 +116,7 @@ function docText(buf) {
 
 // Giữ nguyên định dạng: Word -> HTML, PDF -> ảnh từng trang (tối đa 12 trang)
 async function wordHtml(file) {
-  if (!window.mammoth) throw new Error('Chưa tải được thư viện đọc Word. Kiểm tra mạng rồi thử lại.');
+  await lib('mammoth');
   const buf = await file.arrayBuffer();
   let html = (await mammoth.convertToHtml({ arrayBuffer: buf })).value;
   if (html.length > 450000) html = (await mammoth.convertToHtml({ arrayBuffer: buf }, { convertImage: mammoth.images.imgElement(() => Promise.resolve({ src: '' })) })).value.replace(/<img[^>]*>/g, '');
@@ -142,7 +142,7 @@ async function readStatement(file) {
   const name = file.name.toLowerCase();
   if (name.endsWith('.pdf')) { const t = await pdfText(file); if (t.length < 20) throw new Error('Tệp PDF không có chữ (có thể là ảnh chụp). Hãy dùng tệp Word hoặc PDF có chữ.'); return t; }
   if (name.endsWith('.docx')) {
-    if (!window.mammoth) throw new Error('Chưa tải được thư viện đọc Word. Kiểm tra mạng rồi thử lại.');
+    await lib('mammoth');
     return tidy((await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value);
   }
   if (name.endsWith('.doc')) {
@@ -379,10 +379,11 @@ async function judgeSettings() {
 // Chấm các bài chờ chấm / chấm lại tất cả, lặp đến khi xong
 async function gradeLoop(id, all, say) {
   const rev = 'r' + Date.now();
-  for (let guardN = 0; guardN < 200; guardN++) {
+  for (let guardN = 0; guardN < 300; guardN++) {
     const r = await call('gradeCode', { id, all, rev });
-    say(`Đang chấm… còn ${r.left} bài`);
+    say(r.failed ? `Máy chấm đang bận (${r.err}). Tự chấm lại… còn ${r.left} bài` : `Đang chấm… còn ${r.left} bài`);
     if (!r.left) break;
+    if (r.failed && !r.done) await new Promise(ok => setTimeout(ok, 6000));
   }
 }
 

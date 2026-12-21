@@ -5,7 +5,7 @@ const call = async (a, d = {}) => {
   catch (e) { if (e.status === 401) { token = null; store.set('token', null); login(); } throw e; }
 };
 const guard = f => async (...a) => { try { await f(...a); } catch (e) { alert(e.message); } };
-const sheet = (rows, name) => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Sheet1'); XLSX.writeFile(wb, name); };
+const sheet = async (rows, name) => { await lib('xlsx'); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Sheet1'); XLSX.writeFile(wb, name); };
 
 function login() {
   clearInterval(poll); $('#nav').innerHTML = '';
@@ -170,6 +170,7 @@ async function listInfo(file) {
 }
 
 async function docxDom(file, images) {
+  await lib('mammoth');
   // Đoạn văn thụt lề bằng thước của Word: đổi thành dấu cách để giữ thụt đầu dòng
   const transformDocument = mammoth.transforms.paragraph(p => {
     const spaces = Math.round(Number(p.indent?.start || 0) / 180);
@@ -365,6 +366,7 @@ async function classes() {
       <div class="card"><b>Môn học của lớp ${esc(c)}</b>${subjPicker('sj_' + esc(c).replace(/\W/g, '_'), data.csubj[c] || [])}<button data-sub="${esc(c)}">Lưu môn học</button></div><table><tr><th>Mã</th><th>Họ và tên</th></tr>${l.map(s => `<tr><td>${esc(s.code)}</td><td>${esc(s.name)}</td></tr>`).join('')}</table>${data.admin ? `<button class="red" data-del="${esc(c)}">Xoá lớp</button>` : ''}</details>`).join('');
   $('#tpl').onclick = () => sheet([{ 'Mã HS': 'HS001', 'Họ và tên': 'Nguyễn Văn An', 'Lớp': '12A1' }, { 'Mã HS': 'HS002', 'Họ và tên': 'Trần Thị Bình', 'Lớp': '12A1' }], 'mau-danh-sach.xlsx');
   $('#xl').onchange = guard(async e => {
+    await lib('xlsx');
     const found = readRoster(XLSX.read(await e.target.files[0].arrayBuffer()));
     const names = Object.keys(found);
     if (!names.length) return alert('Không tìm thấy cột "Họ và tên".');
@@ -407,8 +409,9 @@ async function results(id) {
       }
       const roster = Object.entries(data.classes).filter(([c]) => !exam.classes.length || exam.classes.includes(c)).flatMap(([c, l]) => l.map(s => ({ ...s, cls: c })));
       const missing = roster.filter(s => !rows.some(r => r.cls === s.cls && r.code === s.code));
+      if (exam.kind === 'code' && rows.some(r => r.pending && r.submittedAt)) setTimeout(() => window.__autoGrade?.(), 0);
       $('#sum').textContent = `Đã nộp ${rows.filter(r => r.submittedAt).length} · Đang làm ${rows.filter(r => !r.submittedAt).length} · Chưa vào ${missing.length}` + (missing.length && missing.length <= 30 ? ': ' + missing.map(s => `${s.name} (${s.cls})`).join(', ') : '');
-      $('#tbl').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ tên</th><th>Đã làm</th><th>Điểm</th>${exam.kind === 'code' ? '<th>Test đúng</th><th>Test sai</th><th>Giờ chấm</th>' : ''}<th>Rời màn hình</th><th>Máy</th><th></th></tr>${rows.map(r => `<tr><td>${esc(r.cls)}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${r.answered}/${r.total}</td><td>${r.score ?? 'đang làm'}${r.edited ? ' <i title="Giáo viên đã chỉnh sửa">✏️</i>' : ''}</td>${exam.kind === 'code' ? `<td>${r.ok ?? ''}</td><td>${r.bad ?? ''}</td><td>${r.gradedAt ? new Date(r.gradedAt).toLocaleString('vi-VN') : r.pending ? 'chờ chấm' : ''}</td>` : ''}<td class="${r.violations ? 'err' : ''}">${r.violations}${r.reason === 'violation' ? ' ⛔ đã thu' : ''}</td><td>${r.phone ? '📱 ' : '💻 '}${esc(r.device)}</td>
+      $('#tbl').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ tên</th><th>Đã làm</th><th>Điểm</th>${exam.kind === 'code' ? '<th>Test đúng</th><th>Test sai</th><th>Giờ chấm</th>' : ''}<th>Rời màn hình</th><th>Máy</th><th></th></tr>${rows.map(r => `<tr><td>${esc(r.cls)}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${r.answered}/${r.total}</td><td>${r.score ?? 'đang làm'}${r.edited ? ' <i title="Giáo viên đã chỉnh sửa">✏️</i>' : ''}</td>${exam.kind === 'code' ? `<td>${r.ok ?? ''}</td><td>${r.bad ?? ''}</td><td>${r.gradedAt ? new Date(r.gradedAt).toLocaleString('vi-VN') : r.pending ? `<span title="${esc(r.gradeErr || 'đang chờ tới lượt chấm')}">chờ chấm${r.gradeErr ? ' ⚠️' : ''}</span>` : ''}</td>` : ''}<td class="${r.violations ? 'err' : ''}">${r.violations}${r.reason === 'violation' ? ' ⛔ đã thu' : ''}</td><td>${r.phone ? '📱 ' : '💻 '}${esc(r.device)}</td>
         <td>${r.submittedAt ? `<button data-v="${r.id}">Xem / Sửa</button>${exam.kind === 'code' ? '' : `<button data-p="${r.id}">PDF</button>`}` : `<button data-f="${r.id}">Thu bài</button>`}<button class="alt" data-r="${r.id}">Cho thi lại</button></td></tr>`).join('')}</table>`;
       $('#tbl').querySelectorAll('[data-v]').forEach(b => b.onclick = guard(() => paper(id, b.dataset.v)));
       $('#tbl').querySelectorAll('[data-p]').forEach(b => b.onclick = guard(() => { const r = rows.find(x => x.id === b.dataset.p); return printPapers(id, [b.dataset.p], '', r ? r.cls + ' - ' + r.name + ' - ' + exam.title : ''); }));
@@ -442,6 +445,21 @@ async function results(id) {
     const grade = all => guard(async () => { if (all && !confirm('Chấm lại toàn bộ bài đã nộp bằng bộ test hiện tại? Điểm sửa tay sẽ bị thay bằng điểm máy chấm.')) return; await gradeLoop(id, all, m => $('#gradeMsg').textContent = m); $('#gradeMsg').textContent = 'Đã chấm xong.'; await refresh(); });
     $('#gradeP').onclick = grade(false); $('#gradeAll').onclick = grade(true);
   }
+  // Bài chờ chấm được tự động chấm khi trang kết quả đang mở (thầy/cô không phải bấm nút)
+  let autoOn = false;
+  async function autoGrade() {
+    if (autoOn || exam.kind !== 'code') return; autoOn = true;
+    try {
+      for (let n = 0; n < 400 && document.body.contains($('#gradeMsg')); n++) {
+        const r = await call('gradeCode', { id });
+        $('#gradeMsg').textContent = r.left ? (r.failed ? `Máy chấm đang bận (${r.err}). Tự chấm lại… còn ${r.left} bài` : `Đang tự chấm… còn ${r.left} bài`) : 'Đã chấm xong.';
+        await refresh().catch(() => {});
+        if (!r.left) break;
+        if (r.failed && !r.done) await new Promise(ok => setTimeout(ok, 8000));
+      }
+    } catch (e) { if ($('#gradeMsg')) $('#gradeMsg').textContent = 'Tự chấm tạm dừng: ' + e.message; } finally { autoOn = false; }
+  }
+  window.__autoGrade = autoGrade;
   $('#clr').onclick = guard(async () => { if (confirm('Xoá toàn bộ bài làm của đề này?')) { await call('clearResults', { id }); await refresh(); } });
   await refresh();
 }
@@ -618,7 +636,8 @@ async function visits() {
 }
 
 // Một tệp Excel nhiều sheet. Sheet đầu (danh sách kết quả) giữ nguyên như cũ.
-function exportResults(rows) {
+async function exportResults(rows) {
+  await lib('xlsx');
   const wb = XLSX.utils.book_new();
   const add = (name, data, widths, percentCols = []) => {
     const ws = XLSX.utils.aoa_to_sheet(data);
@@ -690,6 +709,7 @@ async function printPapers(id, attemptIds, cls, label) {
   host.style.cssText = 'position:fixed;left:-10000px;top:0;width:760px;background:#fff';
   document.body.append(host);
   try {
+    await lib('html2canvas', 'jspdf');
     if (!window.html2canvas || !window.jspdf) throw new Error('Chưa tải được thư viện tạo PDF. Kiểm tra mạng rồi thử lại.');
     const pdf = new jspdf.jsPDF({ unit: 'mm', format: 'a4' });
     const W = 210, H = 297, M = 10;

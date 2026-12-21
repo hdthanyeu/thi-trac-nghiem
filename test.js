@@ -467,6 +467,13 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   await call('forceSubmit', { token: T, id: mk.id, attemptId: st4.attemptId });
   const rs2 = await call('results', { token: T, id: mk.id });
   assert.ok(rs2.rows.find(r => r.id === st4.attemptId).pending, 'thu bài thì chờ chấm');
+  // Máy chấm hỏng: bài vẫn "chờ chấm", có ghi lý do và không làm hỏng dữ liệu; khi máy chấm tốt lại thì tự chấm được
+  await call('saveJudge', { token: T, url: 'http://127.0.0.1:1' });
+  const gbad = await call('gradeCode', { token: T, id: mk.id });
+  assert.equal(gbad.failed, 1); assert.ok(gbad.left >= 1 && gbad.err, 'báo lỗi máy chấm');
+  const rbad = (await call('results', { token: T, id: mk.id })).rows.find(r => r.id === st4.attemptId);
+  assert.ok(rbad.pending && rbad.gradeErr, 'giữ chờ chấm và ghi lý do');
+  await call('saveJudge', { token: T, url: mock.url });
   const gc = await call('gradeCode', { token: T, id: mk.id });
   assert.equal(gc.done, 1);
   const rs3 = await call('results', { token: T, id: mk.id });

@@ -598,9 +598,14 @@ async function session(exam, att) {
 
 // Chấm lại một bài đã nộp (bài chờ chấm hoặc giáo viên đổi bộ test)
 async function regradeCode(exam, att, res, rev) {
-  const g = await gradeCode(exam, res.answers || cleanCode(exam, []), rev ? {} : res.pre || {});
+  let g;
+  try { g = await gradeCode(exam, res.answers || cleanCode(exam, []), rev ? {} : res.pre || {}); }
+  catch (e) { // máy chấm lỗi: giữ "chờ chấm", ghi lý do để giáo viên thấy và hệ thống thử lại sau
+    const bad = { ...res, gradeErr: String(e.message || e).slice(0, 160), tries: (res.tries || 0) + 1 };
+    await setH('res:' + exam.id, att.id, bad); return { ...bad, failed: true };
+  }
   const out = { ...res, ...g, pending: false, ...(rev && { rev }) };
-  delete out.pending;
+  delete out.pending; delete out.gradeErr; delete out.tries;
   await setH('res:' + exam.id, att.id, out);
   return out;
 }
@@ -814,10 +819,11 @@ const admin = {
     const exam = await getH('exams', id); need(exam && isCode(exam), 'Không có đề lập trình.');
     const [att, res] = [await allH('att:' + id), await allH('res:' + id)];
     for (const a of Object.values(att)) if (!res[a.id] && expired(a)) res[a.id] = await finish(exam, a);
-    const todo = Object.values(att).filter(a => res[a.id] && (res[a.id].pending || (all && res[a.id].rev !== rev)));
-    const batch = todo.slice(0, 2);
-    for (const a of batch) await regradeCode(exam, a, res[a.id], rev);
-    return { left: todo.length - batch.length, done: batch.length };
+    const todo = Object.values(att).filter(a => res[a.id] && (res[a.id].pending || (all && res[a.id].rev !== rev))).sort((a, b) => (res[a.id].tries || 0) - (res[b.id].tries || 0));
+    const batch = todo.slice(0, 3);
+    const outs = await Promise.all(batch.map(a => regradeCode(exam, a, res[a.id], rev)));
+    const bad = outs.filter(o => o.failed);
+    return { left: todo.length - batch.length + bad.length, done: batch.length - bad.length, failed: bad.length, err: bad[0]?.gradeErr || '' };
   },
 
   async saveClass({ cls, students }) {
@@ -922,7 +928,7 @@ const admin = {
       if (!res[a.id] && expired(a)) res[a.id] = await finish(exam, a);
     const queue = Object.entries(await allH('wait:' + id)).filter(([k, w]) => Date.now() - w.at < 40000 && !Object.values(att).some(a => a.sKey === k)).map(([, w]) => ({ name: w.name, cls: w.cls }));
     return { waiting: waiting(exam), opensAt: exam.opensAt || 0, queue, rows: Object.values(att).map(a => ({ reason: res[a.id]?.reason || '', phone: !!a.phone, id: a.id, name: a.name, cls: a.cls, code: a.code, device: a.device.slice(0, 8),
-      pending: !!res[a.id]?.pending, ok: res[a.id]?.detail?.reduce((x, d) => x + d.passed, 0) ?? null, bad: res[a.id]?.detail?.reduce((x, d) => x + d.total - d.passed, 0) ?? null, gradedAt: res[a.id]?.gradedAt || 0, startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, edited: !!res[a.id]?.edited, violations: vio[a.id] || 0,
+      pending: !!res[a.id]?.pending, gradeErr: res[a.id]?.gradeErr || '', ok: res[a.id]?.detail?.reduce((x, d) => x + d.passed, 0) ?? null, bad: res[a.id]?.detail?.reduce((x, d) => x + d.total - d.passed, 0) ?? null, gradedAt: res[a.id]?.gradedAt || 0, startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, edited: !!res[a.id]?.edited, violations: vio[a.id] || 0,
       answered: (ans[a.id] || res[a.id]?.answers || []).filter(x => x !== null && x !== '').length, total: a.layout.length })) };
   },
   async submissions({ id }) {

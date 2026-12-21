@@ -17,6 +17,13 @@ function blocks(s) {
 }
 const rich = (s, images) => blocks(s).replace(/\[\[img:(\w+)\]\]/g, (m, k) =>
   /^data:image\/(png|jpeg|gif);base64,[\w+/=]+$/.test(images?.[k] || '') ? `<img src="${images[k]}" alt="hình">` : '');
+// Thư viện ngoài (Excel, Word, PDF) chỉ tải khi thật sự dùng tới, trang mở nhanh hơn nhiều
+const LIBS = { xlsx: ['https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', 'XLSX'], mammoth: ['https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js', 'mammoth'], html2canvas: ['https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', 'html2canvas'], jspdf: ['https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', 'jspdf'] };
+const libP = {};
+const lib = (...names) => Promise.all(names.map(n => window[LIBS[n][1]] ? 1 : libP[n] ||= new Promise((ok, no) => {
+  const s = document.createElement('script'); s.src = LIBS[n][0]; s.onload = () => ok(1);
+  s.onerror = () => { delete libP[n]; s.remove(); no(new Error('Chưa tải được thư viện. Kiểm tra mạng rồi thử lại.')); }; document.head.append(s);
+})));
 let mathLoad;
 const loadMath = () => mathLoad ||= new Promise(ok => {
   const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = '/katex/katex.min.css'; document.head.append(css);
