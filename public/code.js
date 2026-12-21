@@ -258,7 +258,7 @@ function codeUI() {
       let r;
       for (let n = 1; ; n++) { // máy chấm bận: tự thử lại, học sinh không phải bấm lại
         try { r = await api('run', { ...ids(), pi: cur, lang: a.lang, code: a.code, stdins: ks.map(k => all[k]) }); break; }
-        catch (e) { if (n >= 5 || !/bận|kết nối|chậm|tạm thời/.test(e.message)) throw e; out.textContent = `⏳ Máy chấm đang bận, tự thử lại (${n}/4)…`; await new Promise(r => setTimeout(r, 1500 * n)); }
+        catch (e) { if (n >= 5 || !/bận|kết nối|chậm|tạm thời/.test(e.message)) throw e; out.textContent = `⏳ Máy chấm đang bận, tự thử lại (${n}/4)…`; await new Promise(r => setTimeout(r, 2700 + 800 * n)); }
       }
       const rs = r.results || [r];
       out.className = 'cout ' + (rs.every(x => x.verdict === 'OK') ? 'ok' : 'bad');
