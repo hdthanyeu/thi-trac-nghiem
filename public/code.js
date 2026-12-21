@@ -160,7 +160,7 @@ function codeUI() {
     document.querySelector('header').insertBefore(t, $('#timer'));
   }
   if (!redo) {
-    const rb = document.createElement('button'); rb.id = 'rkbtn'; rb.className = 'mini rkbtn'; rb.textContent = '🏆'; rb.title = 'Bảng xếp hạng các bạn đã nộp bài';
+    const rb = document.createElement('button'); rb.id = 'rkbtn'; rb.className = 'mini rkbtn'; rb.textContent = '🏆 Bảng xếp hạng'; rb.title = 'Bảng xếp hạng các bạn đã nộp bài';
     document.querySelector('header').insertBefore(rb, $('#timer'));
     rb.onclick = async () => {
       document.getElementById('subModal')?.remove();
