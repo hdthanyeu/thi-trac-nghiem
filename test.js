@@ -604,3 +604,27 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   dead.close(); wb.close();
   console.log('KIỂM TRA CHẠY THỬ NHANH (WANDBOX) ĐẠT');
 }
+
+{ // Biểu đồ năng lực số
+  const { token } = await call('login', { password: 'matkhauthu1' });
+  await call('saveClass', { token, cls: 'NL1', students: [{ code: 'N1', name: 'Lê Thử' }] });
+  await call('saveClassSubjects', { token, cls: 'NL1', subjects: ['Tin'] });
+  const les = await call('saveLesson', { token, lesson: { title: 'NL', published: true, quiz: p.questions } });
+  const d = await call('lesson', { id: les.id, name: 'Lê Thử', cls: 'NL1' });
+  const sh = await call('practice', { ticket: d.ticket });
+  await call('answer', { sheet: sh.sheet, answers: [] });
+  const get = async () => (await call('competency', { token })).students.find(s => s.cls === 'NL1');
+  let s = await get();
+  assert.equal(s.periods[0].auto[0], 0); assert.equal(s.periods[0].evidence.tries, 1); assert.equal(s.periods[0].auto[4], null);
+  const save = scores => call('saveCompetency', { token, cls: 'NL1', code: 'N1', period: 0, scores, note: 'ổn' });
+  assert.equal((await save([11, null, null, null, null, null])).code, 400);
+  assert.equal((await save([null, 7, '', 8.5, null, 0])).code, 200);
+  s = await get();
+  assert.deepEqual(s.periods[0].manual, [null, 7, null, 8.5, null, 0]);
+  // Đặt mốc trước lúc làm bài: dữ liệu chuyển sang cuối kỳ
+  await call('saveCompSplit', { token, split: 1 });
+  s = await get();
+  assert.equal(s.periods[0].auto[0], null); assert.equal(s.periods[1].auto[0], 0);
+  assert.equal((await call('competency')).code, 401);
+  console.log('KIỂM TRA NĂNG LỰC SỐ ĐẠT');
+}

@@ -21,7 +21,7 @@ async function load() {
   clearInterval(poll);
   $('#print')?.remove();
   data = await call('overview');
-  $('#nav').innerHTML = '<button class="alt" id="n1">Đề thi</button><button class="alt" id="n2">Lớp học</button>' + (data.admin ? '<button class="alt" id="n4">Tài liệu ôn tập</button><button class="alt" id="n5">Lượt truy cập</button><button class="alt" id="n6">⚡ Tốc độ</button><button class="alt" id="n7">👥 Giáo viên</button>' : '') + `<button class="alt" id="n8">🔑 Đổi mật khẩu</button><button class="alt" id="n3">Thoát (${esc(data.name || '')})</button>`;
+  $('#nav').innerHTML = '<button class="alt" id="n1">Đề thi</button><button class="alt" id="n2">Lớp học</button><button class="alt" id="n9">📈 Năng lực số</button>' + (data.admin ? '<button class="alt" id="n4">Tài liệu ôn tập</button><button class="alt" id="n5">Lượt truy cập</button><button class="alt" id="n6">⚡ Tốc độ</button><button class="alt" id="n7">👥 Giáo viên</button>' : '') + `<button class="alt" id="n8">🔑 Đổi mật khẩu</button><button class="alt" id="n3">Thoát (${esc(data.name || '')})</button>`;
   $('#n8').onclick = guard(changePw);
   if (data.admin) { $('#n4').onclick = guard(lessons); $('#n5').onclick = guard(visits); $('#n7').onclick = guard(teachers); }
   if (data.admin) $('#n6').onclick = guard(async () => {
@@ -32,6 +32,7 @@ async function load() {
     alert('Máy chủ Vercel đặt tại vùng: ' + r.region + '\nMáy chủ → cơ sở dữ liệu: ' + r.redisMs + ' ms\n\nMáy này → trang tĩnh: ' + file + ' ms\nMáy này → máy chủ, lần 1: ' + first + ' ms\nMáy này → máy chủ, lần 2: ' + second + ' ms\n\nLần 1 chậm hơn hẳn lần 2: máy chủ vừa "thức dậy". Cả ba đều chậm: do đường truyền mạng từ nơi thầy/cô ngồi.');
   });
   $('#n1').onclick = guard(home); $('#n2').onclick = guard(classes);
+  $('#n9').onclick = guard(competency);
   $('#n3').onclick = () => { token = null; store.set('token', null); login(); };
 }
 

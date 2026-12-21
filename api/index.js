@@ -31,7 +31,7 @@ async function checkAdmin(token) {
   need(t && t.active !== false, 'Tài khoản không còn hiệu lực. Vui lòng đăng nhập lại.', 401);
   return { admin: false, user, name: t.name || user, classes: t.classes || [] };
 }
-const TEACHER_ACTIONS = new Set(['overview', 'getExam', 'getTests', 'saveExam', 'putTests', 'uploadPage', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'snapshots', 'forceSubmit', 'allowRetake', 'gradeCode', 'saveClass', 'saveClassSubjects', 'putTestPart', 'commitTests', 'changePassword', 'me']);
+const TEACHER_ACTIONS = new Set(['overview', 'getExam', 'getTests', 'saveExam', 'putTests', 'uploadPage', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'snapshots', 'forceSubmit', 'allowRetake', 'gradeCode', 'saveClass', 'saveClassSubjects', 'putTestPart', 'commitTests', 'changePassword', 'me', 'competency', 'saveCompetency']);
 const EXAM_ACTIONS = new Set(['getExam', 'getTests', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'forceSubmit', 'allowRetake', 'gradeCode']);
 const canExam = (who, e) => who.admin || (!!e && (e.classes || []).length > 0 && e.classes.every(c => who.classes.includes(c)));
 
@@ -666,7 +666,65 @@ async function saveCodeExam(e) {
   return { id: out.id };
 }
 
+// ---- Năng lực số: 6 miền theo Thông tư 02/2025/TT-BGDĐT, hai đợt đánh giá (đầu kỳ, cuối kỳ) ----
+// Chỉ hai miền tính được từ dữ liệu trên web; các miền còn lại giáo viên chấm theo phiếu quan sát
+async function competencyData(who) {
+  let [classes, exams, lessons, manual, set] = await Promise.all([allH('classes'), allH('exams'), allH('lessons'), allH('comp'), getH('settings', 'compsplit')]);
+  if (!who.admin) classes = Object.fromEntries(Object.entries(classes).filter(([c]) => who.classes.includes(c)));
+  const split = Number(set) || 0, periodOf = at => split && at >= split ? 1 : 0;
+  const blank = () => ({ passed: 0, total: 0, exams: 0, best: {}, tries: 0, violations: 0, verdicts: { WA: 0, TLE: 0, RE: 0, CE: 0 } });
+  const data = new Map();
+  for (const [cls, list] of Object.entries(classes)) for (const s of list) data.set(norm(cls) + '|' + s.code, { cls, code: s.code, name: s.name, p: [blank(), blank()] });
+  await Promise.all(Object.values(exams).map(async e => {
+    const [att, res, vio] = await Promise.all([allH('att:' + e.id), allH('res:' + e.id), allH('vio:' + e.id)]);
+    for (const a of Object.values(att)) {
+      const st = data.get(a.sKey); if (!st) continue;
+      const r = res[a.id], x = st.p[periodOf(a.startedAt)];
+      x.violations += Number(vio[a.id]) || 0;
+      // Bài đang chờ chấm chưa được tính
+      if (!isCode(e) || !r || r.pending || !r.detail) continue;
+      x.exams++;
+      for (const d of r.detail) {
+        x.passed += d.passed || 0; x.total += d.total || 0;
+        if (d.compile) x.verdicts.CE++;
+        else for (const t of d.tests || []) if (t.v in x.verdicts) x.verdicts[t.v]++;
+      }
+    }
+  }));
+  await Promise.all(Object.keys(lessons).map(async id => {
+    for (const [k, list] of Object.entries(await allH('try:' + id))) {
+      const st = data.get(k); if (!st) continue;
+      for (const t of list) { const x = st.p[periodOf(t.at)]; x.tries++; x.best[id] = Math.max(x.best[id] ?? 0, t.score); }
+    }
+  }));
+  const students = [...data].map(([k, st]) => ({ cls: st.cls, code: st.code, name: st.name, periods: st.p.map((x, i) => {
+    const best = Object.values(x.best), auto = [null, null, null, null, null, null];
+    if (best.length) auto[0] = +(best.reduce((a, b) => a + b, 0) / best.length).toFixed(1);
+    if (x.total) auto[4] = +(x.passed / x.total * 10).toFixed(1);
+    const m = manual[k + '|' + i] || {};
+    return { auto, manual: m.scores || [null, null, null, null, null, null], note: m.note || '',
+      evidence: { exams: x.exams, passed: x.passed, total: x.total, lessons: best.length, tries: x.tries, violations: x.violations, ...x.verdicts } };
+  }) }));
+  students.sort((a, b) => a.cls.localeCompare(b.cls, 'vi', { numeric: true }) || a.name.split(' ').pop().localeCompare(b.name.split(' ').pop(), 'vi') || a.name.localeCompare(b.name, 'vi'));
+  return { split, students };
+}
+
 const admin = {
+  async competency(_, ctx) { return competencyData(ctx.who); },
+  async saveCompetency({ cls, code, period, scores, note }, ctx) {
+    cls = String(cls || ''); code = String(code || '');
+    need(ctx.who.admin || ctx.who.classes.includes(cls), 'Lớp này không được phân công cho thầy/cô.', 403);
+    need((await getH('classes', cls))?.some(s => s.code === code), 'Không tìm thấy học sinh.');
+    need((period === 0 || period === 1) && Array.isArray(scores) && scores.length === 6, 'Dữ liệu chưa hợp lệ.');
+    const list = scores.map(v => {
+      if (v === null || v === '') return null;
+      const n = Number(v); need(n >= 0 && n <= 10, 'Điểm phải từ 0 đến 10.'); return n;
+    });
+    await setH('comp', norm(cls) + '|' + code + '|' + period, { scores: list, note: String(note || '').slice(0, 1000), by: ctx.who.user, at: Date.now() });
+    return {};
+  },
+  // Mốc chia đợt: dữ liệu từ ngày này trở đi tính cho cuối kỳ (chỉ quản trị đặt)
+  async saveCompSplit({ split }) { await setH('settings', 'compsplit', Number(split) > 0 ? Number(split) : 0); return {}; },
   // Thống kê học tập: thời gian đọc, thời gian làm bài, các lần làm của từng học sinh
   async lessonStats() {
     const lessons = Object.values(await allH('lessons')).sort((a, b) => b.createdAt - a.createdAt);
