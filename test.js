@@ -564,3 +564,21 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   await call('deleteExam', { token: A3, id: mkB.id });
   console.log('KIỂM TRA TÀI KHOẢN GIÁO VIÊN, ĐỔI MẬT KHẨU, TEST LỚN THEO MẢNH ĐẠT');
 }
+
+{
+  // MÁY CHẤM BẬN / LỖI: tự thử lại và chuyển sang máy dự phòng, không bao giờ chấm sai vì lỗi máy chấm
+  const { startMock } = await import('./tools/mockjudge.js');
+  const { runOne, runMany } = await import('./lib/judge.js');
+  const deadM = await startMock({ dead: true }), flakyM = await startMock({ flaky: 0.5 }), goodM = await startMock();
+  const cfg = { url: deadM.url, urls: [deadM.url, goodM.url], ids: {} };
+  const r1 = await runOne(cfg, { lang: 'python', code: 'print(2+3)' }); assert.equal(r1.stdout.trim(), '5', 'chuyển sang máy dự phòng');
+  const cfg2 = { url: flakyM.url, urls: [flakyM.url], ids: {} };
+  const many = await runMany(cfg2, { lang: 'python', code: 'print(int(input())*2)', inputs: Array.from({ length: 25 }, (_, i) => i + '\n') });
+  assert.deepEqual(many.map(x => x.stdout.trim()), Array.from({ length: 25 }, (_, i) => String(i * 2)), 'máy chấm chập chờn vẫn ra đúng kết quả');
+  const T = (await call('login', { password: 'matkhauthu1' })).token;
+  assert.equal((await call('saveJudge', { token: T, url: deadM.url + '\n' + goodM.url })).code, 200);
+  assert.equal((await call('getJudge', { token: T })).url.split('\n').length, 2);
+  assert.ok((await call('testJudge', { token: T })).python, 'thử máy chấm qua máy dự phòng');
+  [deadM, flakyM, goodM].forEach(m => m.close());
+  console.log('KIỂM TRA MÁY CHẤM BẬN: TỰ THỬ LẠI VÀ DỰ PHÒNG ĐẠT');
+}

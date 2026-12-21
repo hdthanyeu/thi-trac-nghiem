@@ -225,7 +225,11 @@ function codeUI() {
     if (busy) return; busy = true; const b = $('#run'); b.disabled = true; const out = $('#out');
     out.className = 'cout'; out.textContent = '⏳ Đang chạy…';
     try {
-      const a = entry(cur), r = await api('run', { ...ids(), pi: cur, lang: a.lang, code: a.code, stdin: stdins[cur] });
+      const a = entry(cur); let r;
+      for (let n = 1; ; n++) { // máy chấm bận: tự thử lại, học sinh không phải bấm lại
+        try { r = await api('run', { ...ids(), pi: cur, lang: a.lang, code: a.code, stdin: stdins[cur] }); break; }
+        catch (e) { if (n >= 5 || !/bận|kết nối|chậm|tạm thời/.test(e.message)) throw e; out.textContent = `⏳ Máy chấm đang bận, tự thử lại (${n}/4)…`; await new Promise(r => setTimeout(r, 1500 * n)); }
+      }
       const v = VERDICT[r.verdict];
       const body = r.verdict === 'CE' ? r.compile : (r.stdout || '') + (r.stderr ? '\n--- Lỗi ---\n' + r.stderr : '');
       out.className = 'cout ' + (r.verdict === 'OK' ? 'ok' : 'bad');

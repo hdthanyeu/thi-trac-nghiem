@@ -378,7 +378,10 @@ function showResult(r) {
   $('#title').textContent = 'Kết quả làm bài'; cleanup(); stopStream(); $('#warn')?.remove(); document.body.classList.remove('home'); if (document.fullscreenElement) document.exitFullscreen();
   const saved = ids();
   if (r.kind === 'code') {
-    app.innerHTML = codeResult(r); api('gradeBg', saved).catch(() => {}); codeAfterUI(); // chấm ngầm
+    app.innerHTML = codeResult(r); codeAfterUI();
+    // Chấm ngầm, tự thử lại khi máy chấm bận (học sinh không phải làm gì)
+    const bg = (n = 0) => api('gradeBg', saved).then(x => x?.pending && n < 30 && setTimeout(() => bg(n + 1), 5000)).catch(() => { if (n < 30) setTimeout(() => bg(n + 1), Math.min(4000 + n * 2000, 20000)); });
+    bg();
     $('#home').onclick = () => toHome();
     if ($('#again')) $('#again').onclick = async () => showResult((await api('resume', saved)).result);
     return scrollTo(0, 0);

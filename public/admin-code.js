@@ -364,7 +364,7 @@ async function judgeSettings() {
   const j = await call('getJudge');
   app.innerHTML = `<div class="card"><h2>⚙️ Máy chấm bài lập trình</h2>
     <p class="muted">Bài lập trình được chạy và chấm trên một "máy chấm" bên ngoài (Judge0). Mặc định dùng máy chấm công cộng miễn phí, có thể bị giới hạn lượt khi cả lớp nộp cùng lúc. Khi có máy chấm riêng, chỉ cần đổi địa chỉ ở đây.</p>
-    <label>Địa chỉ máy chấm<input id="jurl" value="${esc(j.url)}"></label>
+    <label>Địa chỉ máy chấm <span class="muted">(mỗi dòng một địa chỉ: máy đầu được ưu tiên, các máy sau là dự phòng khi máy trước bận hoặc lỗi)</span><textarea id="jurl" rows="3">${esc(j.url)}</textarea></label>
     <label>Khoá truy cập (bỏ trống nếu máy chấm không yêu cầu)<input id="jkey" placeholder="${j.hasKey ? 'Đã lưu khoá (để trống = giữ nguyên)' : ''}" autocomplete="off"></label>
     <p><button id="jsave">Lưu</button> <button class="alt" id="jtest">Thử máy chấm</button></p><pre id="jout" class="muted"></pre></div>`;
   $('#jsave').onclick = guard(async () => { await call('saveJudge', { url: $('#jurl').value, ...($('#jkey').value ? { key: $('#jkey').value } : {}) }); $('#jout').textContent = 'Đã lưu.'; });

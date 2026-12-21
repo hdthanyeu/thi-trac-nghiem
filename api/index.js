@@ -112,7 +112,7 @@ async function finish(exam, att, answers, reason, now = false) {
     for (const [i, x] of Object.entries(ps)) if (exam.problems[i] && !clean[i]?.code?.trim()) clean[i] = { lang: x.lang, code: x.code };
     // Chấm ngầm: nộp xong là thu bài ngay, bài được chấm sau khi học sinh đã rời trang
     let g = null;
-    if (now) { try { g = await gradeCode(exam, clean, pre); } catch (e) { if (reason !== 'violation') throw e; } }
+    if (now) { try { g = await gradeCode(exam, clean, pre); } catch { /* máy chấm bận: để "chờ chấm", hệ thống tự chấm lại */ } }
     res = g ? { ...g, answers: clean, ...who } : { score: 0, raw: 0, max: codeMax(exam), pending: true, answers: clean, pre, ...who };
   } else res = { ...grade(exam, att.layout, final), answers: final, ...who };
   await redis('HSETNX', k, att.id, JSON.stringify(res));
@@ -126,12 +126,12 @@ const total = e => isCode(e) ? e.problems.length : Object.values(drawCounts(e)).
 
 // ---- Đề lập trình: bộ test lưu riêng (không gửi cho học sinh), chấm qua máy chấm Judge0 ----
 const judgeCfg = () => cached('judgecfg', async () => {
-  const st = await getH('settings', 'judge') || {}, url = st.url || process.env.JUDGE0_URL || 'https://ce.judge0.com';
+  const st = await getH('settings', 'judge') || {}, urls = String(st.url || process.env.JUDGE0_URL || 'https://ce.judge0.com').split(/[\s,;]+/).filter(u => /^https?:\/\//.test(u)).map(u => u.replace(/\/+$/, '')), url = urls[0];
   const known = await getH('settings', 'langids') || {};
   const ids = known.url === url ? { python: known.python, cpp: known.cpp } : {};
   // Nhớ mã ngôn ngữ của máy chấm để lần sau không phải hỏi lại
   const onId = (lang, id) => { if (ids[lang] === id) return; ids[lang] = id; setH('settings', 'langids', { url, ...ids }).catch(() => {}); };
-  return { url, key: st.key || process.env.JUDGE0_KEY || '', ids, onId };
+  return { url, urls, key: st.key || process.env.JUDGE0_KEY || '', ids, onId };
 });
 async function judged(f) {
   try { return await f(await judgeCfg()); }
@@ -571,8 +571,8 @@ const student = {
     const { att, exam } = await getAttempt(b);
     if (!isCode(exam)) return {};
     const res = await getH('res:' + exam.id, att.id);
-    if (res) { if (res.pending) await regradeCode(exam, att, res); return {}; }
-    return {};
+    if (res?.pending) await regradeCode(exam, att, res);
+    return { pending: false };
   },
 
   async login({ password: p, user }, ctx) {
@@ -738,11 +738,11 @@ const admin = {
     const exam = await getH('exams', id); const p = exam?.problems?.find(q => q.id === pid); need(p, 'Không tìm thấy bài.');
     return { tests: await testsFor(exam, p) };
   },
-  async getJudge() { const c = await judgeCfg(); return { url: c.url, hasKey: !!c.key }; },
+  async getJudge() { const c = await judgeCfg(); return { url: c.urls.join('\n'), hasKey: !!c.key }; },
   async saveJudge({ url, key }) {
-    need(/^https?:\/\/[^\s]{4,200}$/.test(String(url || '')), 'Địa chỉ máy chấm chưa đúng (bắt đầu bằng https://).');
+    const list = String(url || '').split(/[\s,;]+/).filter(Boolean); need(list.length && list.length <= 4 && list.every(u => /^https?:\/\/[^\s]{4,200}$/.test(u)), 'Địa chỉ máy chấm chưa đúng (bắt đầu bằng https://; tối đa 4 địa chỉ, mỗi dòng một địa chỉ).');
     const old = await getH('settings', 'judge') || {};
-    await setH('settings', 'judge', { url: String(url).trim().replace(/\/+$/, ''), key: key === undefined ? old.key || '' : String(key).trim().slice(0, 200) });
+    await setH('settings', 'judge', { url: list.map(u => u.replace(/\/+$/, '')).join('\n'), key: key === undefined ? old.key || '' : String(key).trim().slice(0, 200) });
     return {};
   },
   async testJudge() {

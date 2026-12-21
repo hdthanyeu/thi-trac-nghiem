@@ -36,12 +36,13 @@ async function execute(sub) {
   return r.code ? mk({ id: 11, d: 'Runtime Error (NZEC)' }, r) : mk({ id: 3, d: 'Accepted' }, r);
 }
 
-export function startMock() {
+export function startMock({ flaky = 0, dead = false } = {}) {
   const jobs = new Map(); let hits = 0;
   const server = http.createServer(async (req, res) => {
     hits++;
     const u = new URL(req.url, 'http://x'); let raw = '';
     for await (const c of req) raw += c;
+    if (dead || Math.random() < flaky) { res.writeHead(502); return res.end('Bad Gateway'); }
     const send = (o, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
     if (req.method === 'GET' && u.pathname === '/languages') return send([{ id: 54, name: 'C++ (GCC 9.2.0)' }, { id: 71, name: 'Python (3.8.1)' }, { id: 62, name: 'Java (OpenJDK 13.0.1)' }]);
     if (req.method === 'POST' && u.pathname === '/submissions') {
