@@ -570,7 +570,7 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   const { startMock } = await import('./tools/mockjudge.js');
   const { runOne, runMany } = await import('./lib/judge.js');
   const deadM = await startMock({ dead: true }), flakyM = await startMock({ flaky: 0.5 }), goodM = await startMock();
-  const cfg = { url: deadM.url, urls: [deadM.url, goodM.url], ids: {} };
+  const cfg = { url: deadM.url, urls: [deadM.url, goodM.url], ids: {}, fast: false };
   const r1 = await runOne(cfg, { lang: 'python', code: 'print(2+3)' }); assert.equal(r1.stdout.trim(), '5', 'chuyển sang máy dự phòng');
   const cfg2 = { url: flakyM.url, urls: [flakyM.url], ids: {} };
   const many = await runMany(cfg2, { lang: 'python', code: 'print(int(input())*2)', inputs: Array.from({ length: 25 }, (_, i) => i + '\n') });
@@ -581,4 +581,26 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   assert.ok((await call('testJudge', { token: T })).python, 'thử máy chấm qua máy dự phòng');
   [deadM, flakyM, goodM].forEach(m => m.close());
   console.log('KIỂM TRA MÁY CHẤM BẬN: TỰ THỬ LẠI VÀ DỰ PHÒNG ĐẠT');
+}
+
+{
+  // CHẠY THỬ NHANH: máy chấm chính chậm/lỗi thì Wandbox trả lời trước
+  const http = await import('node:http'), { runOne } = await import('./lib/judge.js'), { startMock } = await import('./tools/mockjudge.js');
+  const wb = http.createServer(async (req, res) => {
+    let raw = ''; for await (const c of req) raw += c;
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/api/list.json') return res.end(JSON.stringify([{ name: 'gcc-13.2.0', language: 'C++' }, { name: 'gcc-head', language: 'C++' }, { name: 'cpython-3.12.7', language: 'Python' }, { name: 'cpython-head', language: 'Python' }]));
+    const b = JSON.parse(raw); wb.last = b;
+    if (/syntaxerror/.test(b.code)) return res.end(JSON.stringify({ status: '1', compiler_error: 'bad code' }));
+    res.end(JSON.stringify({ status: '0', program_output: 'WB:' + b.stdin.trim() + '\n', program_error: '' }));
+  });
+  await new Promise(ok => wb.listen(0, '127.0.0.1', ok)); process.env.WANDBOX_URL = 'http://127.0.0.1:' + wb.address().port;
+  const dead = await startMock({ dead: true }), cfg = { url: dead.url, urls: [dead.url], ids: {} };
+  let t = Date.now(); const r = await runOne(cfg, { lang: 'python', code: 'print(1)', stdin: '7\n' });
+  assert.equal(r.stdout.trim(), 'WB:7'); assert.ok(Date.now() - t < 6000, 'trả lời nhanh nhờ Wandbox'); assert.equal(wb.last.compiler, 'cpython-3.12.7');
+  const ce = await runOne(cfg, { lang: 'cpp', code: 'syntaxerror', stdin: '' }); assert.equal(ce.verdict, 'CE'); assert.equal(wb.last.compiler, 'gcc-13.2.0');
+  // Bài dùng tệp (freopen) chỉ chạy qua máy chấm chính
+  await assert.rejects(runOne({ ...cfg, urls: [dead.url] }, { lang: 'cpp', code: 'freopen("A.INP","r",stdin);', stdin: '' }), /bận|kết nối/);
+  dead.close(); wb.close();
+  console.log('KIỂM TRA CHẠY THỬ NHANH (WANDBOX) ĐẠT');
 }
