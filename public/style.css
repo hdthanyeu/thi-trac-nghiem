@@ -324,3 +324,9 @@ body:has(.codewrap){padding-bottom:70px}
 #htabs{display:flex;gap:6px;flex-wrap:wrap;flex:1;justify-content:center}.htab{background:#ffffff22;color:#fff;border:1px solid #ffffff55;padding:4px 12px;border-radius:8px;font-size:14px}.htab.on{background:#fff;color:#1e3a8a;font-weight:700}.htab.sv{border-color:#4ade80}.htab.on.sv{background:#dcfce7}
 
 .hb{background:#ffffff22;color:#fff;border:1px solid #ffffff66;padding:5px 14px;border-radius:8px}.note{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:#111827;color:#fff;padding:10px 18px;border-radius:10px;z-index:6000;box-shadow:0 4px 20px #0006}
+
+.sdgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:4px 0}.sdbox{min-width:0}.sdh{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#475569}.sdbox .stdin{min-height:64px;resize:vertical}
+@media(max-width:700px){.sdgrid{grid-template-columns:1fr}}
+.selbar{position:fixed;z-index:60;display:flex;gap:4px;background:#1e293b;padding:4px;border-radius:8px;box-shadow:0 4px 14px #0004}.selbar[hidden]{display:none}.selbar button{padding:4px 8px;font-size:12px;background:#334155;color:#fff;border:0;border-radius:5px;cursor:pointer}.selbar button:hover{background:#0ea5e9}
+.cpwrap{position:relative}.cpbtn{position:absolute;top:2px;right:2px;padding:1px 6px;font-size:12px;border:1px solid #cbd5e1;background:#fff;border-radius:5px;cursor:pointer;opacity:.7}.cpbtn:hover{opacity:1}
+.rkbtn{font-size:16px;padding:2px 8px;margin-right:6px}

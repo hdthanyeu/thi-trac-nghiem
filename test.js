@@ -301,7 +301,7 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
 // ---- Môn học gán cho lớp ----
 {
   const T = (await call('login', { password: 'matkhauthu1' })).token;
-  await call('saveClass', { token: T, cls: '11B', students: [{ code: 'B1', name: 'Lê Văn Cường' }] });
+  await call('saveClass', { token: T, cls: '11B', students: [{ code: 'B1', name: 'Lê Văn Cường' }, { code: 'B2', name: 'Phạm Văn Dũng' }, { code: 'B3', name: 'Võ Thị Em' }] });
   const lm = await call('saveLesson', { token: T, lesson: { title: 'Bài Toán', subject: 'Toán', text: 'x', published: true } });
   const ln = await call('saveLesson', { token: T, lesson: { title: 'Bài Tin', subject: 'Tin', text: 'x', published: true } });
   const toan = await call('saveExam', { token: T, exam: { title: 'Đề Toán', subject: 'Toán', questions: p.questions, open: true, classes: [], duration: 10, showAnswers: 'all' } });
@@ -397,6 +397,24 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   const rc3 = (await call('results', { token: T, id: mk3.id })).rows[0]; assert.equal(rc3.score, 10, 'bài 1 (6) + bài 2 (4) = 10');
   assert.notEqual((await call('submitProblem', { ...i3, pi: 0, lang: 'python', code: 'print(0)' })).code, 200, 'đã kết thúc thì không lưu nữa');
   await call('deleteExam', { token: T, id: mk3.id }).catch(() => {});
+  // "Nộp bài này": chấm ngay từng bài, bảng xếp hạng trong lúc thi, dùng lại kết quả khi kết thúc, 3 bộ dữ liệu chạy thử
+  const mkq = await call('saveExam', { token: T, exam: { kind: 'code', title: 'Nộp từng bài', subject: 'Tin', open: true, lobby: false, classes: ['11B'], duration: 30, monitor: false, publish: true, problems: [
+    { title: 'A', statement: 'x', points: 6, tests: [{ in: '1 2\n', out: '3\n' }, { in: '4 5\n', out: '9\n' }] }, { title: 'B', statement: 'y', points: 4, tests: [{ in: '3\n', out: '9\n' }] }] } });
+  const sq4 = await call('start', { examId: mkq.id, name: 'Phạm Văn Dũng', cls: '11B', device: 'device-m4' }), iq4 = { examId: mkq.id, attemptId: sq4.attemptId, key: sq4.key };
+  const sq5 = await call('start', { examId: mkq.id, name: 'Võ Thị Em', cls: '11B', device: 'device-m5' }), iq5 = { examId: mkq.id, attemptId: sq5.attemptId, key: sq5.key };
+  assert.equal(sq4.code, 200, JSON.stringify(sq4)); assert.equal(sq5.code, 200, JSON.stringify(sq5));
+  const lb0 = await call('liveBoard', iq4); assert.equal(lb0.code, 200, JSON.stringify(lb0)); assert.equal(lb0.rows.length, 0, 'chưa ai nộp thì bảng trống');
+  const good = 'a,b=map(int,input().split())\nprint(a+b)';
+  const go = await call('gradeOne', { ...iq4, pi: 0, lang: 'python', code: 'a,b=map(int,input().split())\nprint(a+b+1)' });
+  assert.equal(go.code, 200, JSON.stringify(go)); assert.equal(go.detail.passed, 0); assert.equal(go.score, 0); assert.ok(!('fails' in go.detail) || !go.detail.fails, 'không lộ test');
+  assert.equal((await call('gradeOne', { ...iq4, pi: 0, lang: 'python', code: good })).code, 429, 'nộp dồn dập bị chặn vài giây');
+  assert.equal((await call('run', { ...iq4, pi: 0, lang: 'python', code: 'print(7)', stdins: ['', 'x', ''] })).results.length, 3, 'chạy 3 bộ dữ liệu một lượt');
+  const goq5 = await call('gradeOne', { ...iq5, pi: 1, lang: 'python', code: 'print(int(input())**2)' }); assert.equal(goq5.score, 4);
+  const lb = await call('liveBoard', iq4); assert.equal(lb.rows.length, 2); assert.equal(lb.rows.find(r => r.id === sq5.attemptId).score, 4);
+  const sq5fin = await call('submit', { ...iq5, answers: [null, { lang: 'python', code: 'print(int(input())**2)' }] }); assert.equal(sq5fin.code, 200);
+  await call('gradeBg', iq5);
+  assert.equal((await call('results', { token: T, id: mkq.id })).rows.find(r => r.id === sq5.attemptId).score, 4, 'kết quả nộp từng bài được dùng lại');
+  await call('deleteExam', { token: T, id: mkq.id }).catch(() => {});
   // Xem lại bài, xem code của bạn, nộp lại sau khi hết giờ
   const mk4 = await call('saveExam', { token: T, exam: { kind: 'code', title: 'Chia sẻ', subject: 'Tin', open: true, lobby: false, classes: ['11B', '12A1'], duration: 30, monitor: false, shareCode: true, allowRedo: true, problems: [
     { title: 'A', statement: 'x', points: 10, tests: [{ in: '3\n', out: '9\n' }, { in: '4\n', out: '16\n' }] }] } });

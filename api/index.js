@@ -37,6 +37,7 @@ const canExam = (who, e) => who.admin || (!!e && (e.classes || []).length > 0 &&
 
 // Nhớ tạm trong máy chủ để hàng trăm học sinh không phải đọc lại đề (đề có ảnh rất nặng)
 const cache = new Map();
+const hall = k => cached('hall:' + k, () => allH(k)); // danh sách dùng chung (đề, lớp, bài giảng): đọc Redis một lần rồi nhớ 15 giây, xoá khi giáo viên lưu
 async function cached(key, load) {
   const hit = cache.get(key);
   if (hit && Date.now() < hit.until) return hit.value;
@@ -110,6 +111,8 @@ async function finish(exam, att, answers, reason, now = false) {
     const clean = cleanCode(exam, final), ps = await getH('ps:' + exam.id, att.id) || {}, pre = {};
     // Bài học sinh đã "lưu" mà lúc nộp máy lại trống (mất mạng...) thì lấy bản đã lưu
     for (const [i, x] of Object.entries(ps)) if (exam.problems[i] && !clean[i]?.code?.trim()) clean[i] = { lang: x.lang, code: x.code };
+    // Bài đã "Nộp bài này" (đã chấm) mà code không đổi thì dùng luôn kết quả, không chấm lại
+    for (const [i, x] of Object.entries(ps)) if (x.g && exam.problems[i] && x.v === pver(exam.problems[i]) && clean[i] && clean[i].code === x.code && clean[i].lang === x.lang) pre[i] = x.g;
     // Chấm ngầm: nộp xong là thu bài ngay, bài được chấm sau khi học sinh đã rời trang
     let g = null;
     if (now) { try { g = await gradeCode(exam, clean, pre); } catch { /* máy chấm bận: để "chờ chấm", hệ thống tự chấm lại */ } }
@@ -144,6 +147,7 @@ const unpackT = raw => !raw ? [] : raw.startsWith('gz:') ? JSON.parse(gunzipSync
 // Bộ test rất lớn được cắt thành nhiều mảnh: tst:<tk> = "gzn:<số mảnh>", mảnh nằm ở tst:<tk>:<i>
 const readT = async tk => { const raw = await redis('GET', 'tst:' + tk); if (!raw?.startsWith('gzn:')) return unpackT(raw); const n = Number(raw.slice(4)); let b = ''; for (let i = 0; i < n; i += 4) b += (await redis('MGET', ...Array.from({ length: Math.min(4, n - i) }, (_, k) => 'tst:' + tk + ':' + (i + k)))).join(''); return unpackT('gz:' + b); };
 const tstKeys = async tk => { const raw = await redis('GET', 'tst:' + tk); return ['tst:' + tk, ...(raw?.startsWith('gzn:') ? Array.from({ length: Number(raw.slice(4)) }, (_, i) => 'tst:' + tk + ':' + i) : [])]; };
+const pver = p => [p.tk, p.timeLimit, p.memLimit, p.cmp, p.points].join('|');
 const testsFor = (exam, p) => cached('ct:' + (p.tk || exam.id + ':' + p.id), async () => p.tk ? readT(p.tk) : (JSON.parse(await redis('GET', 'code:' + exam.id) || '{}')[p.id] || []));
 const metaOf = list => list.map(t => [String(t.in).split('\n').filter(Boolean).length, String(t.out).split('\n').filter(Boolean).length, t.w ?? 1]);
 const cleanTests = (list, num) => (Array.isArray(list) ? list : []).slice(0, 100).map(t => ({ in: String(t.in ?? '').replace(/\r/g, ''), out: String(t.out ?? '').replace(/\r/g, ''), w: num(t.w, 1, 0, 100) || 1 }));
@@ -303,7 +307,7 @@ const student = {
   },
 
   async freshHome() {
-    const [exams, classes, allLessons] = await Promise.all([allH('exams'), allH('classes'), allH('lessons')]);
+    const [exams, classes, allLessons] = await Promise.all([hall('exams'), hall('classes'), hall('lessons')]);
     const lessons = Object.values(allLessons).filter(l => l.published).sort((a, b) => b.createdAt - a.createdAt);
     const cand = Object.values(exams).filter(e => !examOpen(e) && e.mode === 'exam' && e.showAnswers !== 'never');
     const has = await Promise.all(cand.map(e => redis('HLEN', 'res:' + e.id)));
@@ -461,15 +465,16 @@ const student = {
     const p = exam.problems[Number(b.pi)];
     need(p, 'Không có bài này.');
     const lang = p.langs.includes(b.lang) ? b.lang : p.langs[0];
-    const code = String(b.code || ''), stdin = String(b.stdin || '');
+    const code = String(b.code || ''), ins = (Array.isArray(b.stdins) ? b.stdins : [b.stdin]).slice(0, 3).map(x => String(x ?? ''));
     need(code.trim(), 'Em chưa viết chương trình.');
-    need(code.length <= 60000 && stdin.length <= 20000, 'Chương trình hoặc dữ liệu nhập quá dài.');
+    need(code.length <= 60000 && ins.every(x => x.length <= 20000), 'Chương trình hoặc dữ liệu nhập quá dài.');
     const last = await getH('runat:' + exam.id, att.id) || { t: 0, n: 0 };
     need(Date.now() - last.t > 2500, 'Em chạy chậm lại vài giây rồi bấm lại.', 429);
     need(last.n < 300, 'Em đã chạy thử quá nhiều lần. Hãy nộp bài hoặc báo giáo viên.', 429);
-    await setH('runat:' + exam.id, att.id, { t: Date.now(), n: last.n + 1 });
-    const r = await judged(cfg => runOne(cfg, { lang, code, stdin, timeLimit: p.timeLimit, memLimit: p.memLimit, io: p.fileIn && p.fileOut ? { in: p.fileIn, out: p.fileOut } : null }));
-    return { verdict: r.verdict, stdout: r.stdout, stderr: r.stderr, compile: r.compile, time: r.time, status: r.status };
+    await setH('runat:' + exam.id, att.id, { t: Date.now(), n: last.n + ins.length });
+    const one = stdin => judged(cfg => runOne(cfg, { lang, code, stdin, timeLimit: p.timeLimit, memLimit: p.memLimit, io: p.fileIn && p.fileOut ? { in: p.fileIn, out: p.fileOut } : null })).then(r => ({ verdict: r.verdict, stdout: r.stdout, stderr: r.stderr, compile: r.compile, time: r.time, status: r.status }));
+    const rs = await Promise.all(ins.map(one));
+    return { ...rs[0], results: rs };
   },
 
   async submit(b) {
@@ -561,9 +566,47 @@ const student = {
     const ps = await getH('ps:' + exam.id, att.id) || {};
     const a = cleanCode(exam, { [pi]: { lang: b.lang, code: String(b.code || '') } })[pi];
     need(a?.code.trim(), 'Em chưa viết chương trình cho bài này.');
-    ps[pi] = { ...a, at: Date.now() };
+    const o = ps[pi]; ps[pi] = { ...(o && o.code === a.code && o.lang === a.lang ? { g: o.g, v: o.v, gat: o.gat } : {}), ...a, at: Date.now() };
     await setH('ps:' + exam.id, att.id, ps);
     return { submitted: Object.keys(ps).map(Number) };
+  },
+
+  // "Nộp bài này": chấm ngay một bài với toàn bộ test, lưu kết quả tạm; lúc kết thúc bài thi nếu code không đổi thì dùng lại
+  async gradeOne(b) {
+    const { att, exam } = await getAttempt(b), pi = Number(b.pi);
+    need(isCode(exam) && exam.problems[pi], 'Không có bài này.');
+    need(!(await getH('res:' + exam.id, att.id)), 'Em đã nộp bài rồi.');
+    need(!att.deadline || Date.now() <= att.deadline + 30000, 'Đã hết giờ.');
+    const a = cleanCode(exam, { [pi]: { lang: b.lang, code: String(b.code || '') } })[pi];
+    need(a?.code.trim(), 'Em chưa viết chương trình cho bài này.');
+    const ps = await getH('ps:' + exam.id, att.id) || {}, old = ps[pi];
+    need(!old?.gat || Date.now() - old.gat > 5000, 'Em chờ vài giây rồi bấm lại.', 429);
+    ps[pi] = { ...(old || {}), ...a, at: Date.now(), gat: Date.now() };
+    await setH('ps:' + exam.id, att.id, ps);
+    const p = exam.problems[pi];
+    const g = await judged(async cfg => gradeProblem(cfg, { ...p, tests: await testsFor(exam, p) }, a.lang, a.code));
+    const cur = await getH('ps:' + exam.id, att.id) || {};
+    cur[pi] = { ...(cur[pi] || {}), ...a, at: Date.now(), gat: Date.now(), g, v: pver(p) };
+    await setH('ps:' + exam.id, att.id, cur); cache.delete('lb:' + exam.id);
+    const pts = p.points || 1, got = g.weight ? +(pts * g.earned / g.weight).toFixed(2) : 0, d = [{ title: p.title, ...g }];
+    return { submitted: Object.keys(cur).map(Number), score: got, max: pts, detail: publicDetail(d, exam.showTests === true ? await failTests({ problems: [p] }, d) : null)[0] };
+  },
+  // Bảng xếp hạng ngay trong lúc thi: tính từ các bài đã "Nộp bài này" (hoặc kết quả cuối nếu đã nộp)
+  async liveBoard(b) {
+    const { att, exam } = await getAttempt(b);
+    need(isCode(exam), 'Đề này không có bảng xếp hạng.');
+    if (exam.publish !== true) return { published: false };
+    const rows = await cached('lb:' + exam.id, async () => {
+      const [atts, pss, ress] = await Promise.all([allH('att:' + exam.id), allH('ps:' + exam.id), allH('res:' + exam.id)]);
+      return Object.values(atts).map(a => {
+        const r = ress[a.id], base = { id: a.id, name: a.name, cls: a.cls, total: exam.problems.length };
+        if (r?.detail && !r.pending) { const ok = r.detail.reduce((x, d) => x + d.passed, 0), all = r.detail.reduce((x, d) => x + d.total, 0); return { ...base, done: (r.answers || []).filter(x => x?.code?.trim()).length, score: r.score, ok, bad: all - ok, at: r.gradedAt || r.at }; }
+        let raw = 0, ok = 0, all = 0, n = 0, at = 0;
+        for (const [i, x] of Object.entries(pss[a.id] || {})) { const p = exam.problems[i]; if (!x.g || !p) continue; n++; raw += x.g.weight ? (p.points || 1) * x.g.earned / x.g.weight : 0; ok += x.g.passed; all += x.g.total; at = Math.max(at, x.gat || 0); }
+        return n ? { ...base, done: n, score: exam.scoring === 'sum' ? +raw.toFixed(2) : +(raw / codeMax(exam) * 10).toFixed(2), ok, bad: all - ok, at } : null;
+      }).filter(Boolean);
+    });
+    return { published: true, rows, max: exam.scoring === 'sum' ? codeMax(exam) : 10, mineId: att.id };
   },
 
   // Chấm ngầm: máy học sinh tự gọi sau khi nộp, kết quả không trả về cho học sinh
@@ -785,8 +828,8 @@ const admin = {
   },
   async deleteLesson({ id }) { await redis('HDEL', 'lessons', String(id)); await redis('DEL', 'lesson:' + id, 'read:' + id, 'try:' + id); return {}; },
   async overview(_, ctx) {
-    const exams = Object.values(await allH('exams')).filter(e => canExam(ctx.who, e)).sort((a, b) => b.createdAt - a.createdAt);
-    let [classes, subj, lessons] = await Promise.all([allH('classes'), allH('csubj'), allH('lessons')]);
+    const exams = Object.values(await hall('exams')).filter(e => canExam(ctx.who, e)).sort((a, b) => b.createdAt - a.createdAt);
+    let [classes, subj, lessons] = await Promise.all([hall('classes'), hall('csubj'), hall('lessons')]);
     if (!ctx.who.admin) { const mine = o => Object.fromEntries(Object.entries(o).filter(([c]) => ctx.who.classes.includes(c))); classes = mine(classes); subj = mine(subj); lessons = {}; }
     const catalog = [...new Set([...exams.map(e => e.subject), ...Object.values(lessons).map(l => l.subject), ...Object.values(subj).flat()].map(x => String(x || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi'));
     return { admin: ctx.who.admin, name: ctx.who.name, classes, csubj: subj, catalog, exams: exams.map(({ questions, images, problems, ...e }) => ({ ...e, count: e.kind === 'code' ? problems.length : questions.length, waiting: e.open && waiting(e) })) };
