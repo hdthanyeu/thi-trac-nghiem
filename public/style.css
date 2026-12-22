@@ -330,3 +330,5 @@ body:has(.codewrap){padding-bottom:70px}
 .selbar{position:fixed;z-index:60;display:flex;gap:4px;background:#1e293b;padding:4px;border-radius:8px;box-shadow:0 4px 14px #0004}.selbar[hidden]{display:none}.selbar button{padding:4px 8px;font-size:12px;background:#334155;color:#fff;border:0;border-radius:5px;cursor:pointer}.selbar button:hover{background:#0ea5e9}
 .cpwrap{position:relative}.cpbtn{position:absolute;top:2px;right:2px;padding:1px 6px;font-size:12px;border:1px solid #cbd5e1;background:#fff;border-radius:5px;cursor:pointer;opacity:.7}.cpbtn:hover{opacity:1}
 .rkbtn{font-size:14px;padding:5px 12px;margin-right:6px;white-space:nowrap;font-weight:600}
+
+.gst{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:#475569;margin:4px 0}.gst:empty{display:none}

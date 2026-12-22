@@ -271,24 +271,36 @@ function codeUI() {
   };
   $('#run').onclick = () => runSel();
   document.querySelectorAll('.sdrun').forEach(b => b.onclick = () => runSel(+b.dataset.k));
-  if ($('#grade1')) $('#grade1').onclick = async () => {
-    const a = entry(cur); if (!a.code.trim()) return alert('Em chưa viết chương trình cho bài này.');
-    if (busy) return; busy = true; const i = cur, b = $('#grade1'), out = $('#out'); b.disabled = true; out.className = 'cout'; out.textContent = '⏳ Đang chấm bài ' + (i + 1) + ' với tất cả test…';
-    try {
-      let r;
+  // "Nộp bài này": lưu bài ngay rồi đưa vào hàng đợi chấm chạy ngầm, từng bài một. Học sinh làm tiếp bài khác bình thường,
+  // kết quả chỉ xem trên bảng xếp hạng. Máy chấm bận thì tự thử lại, không làm gián đoạn việc làm bài.
+  const gq = [], gs = {}; let gw = false;
+  const gshow = () => { const el = $('#gst'); if (el) el.innerHTML = Object.keys(gs).sort().map(i => `<span>Bài ${+i + 1}: ${gs[i]}</span>`).join(''); };
+  const gwork = async () => {
+    if (gw) return; gw = true;
+    while (gq.length) {
+      const { i, a } = gq.shift();
       for (let n = 1; ; n++) {
-        try { r = await api('gradeOne', { ...ids(), pi: i, lang: a.lang, code: a.code }); break; }
-        catch (e) { if (n >= 5 || !/bận|kết nối|chậm|tạm thời|vài giây/.test(e.message)) throw e; out.textContent = `⏳ Máy chấm đang bận, tự thử lại (${n}/4)…`; await new Promise(r => setTimeout(r, 2500 * n)); }
+        gs[i] = '⚙️ đang chấm…'; gshow();
+        try { await api('gradeOne', { ...ids(), pi: i, lang: a.lang, code: a.code }); gs[i] = '✓ đã nộp, xem điểm ở 🏆 Bảng xếp hạng'; break; }
+        catch (e) {
+          if (n >= 12 || /đã nộp bài|hết giờ|Không có bài|chưa viết/.test(e.message)) { gs[i] = '⚠️ chưa chấm được, hệ thống sẽ tự chấm khi em kết thúc bài thi'; break; }
+          gs[i] = `⏳ máy chấm đang bận, tự thử lại (${n})…`; gshow(); await new Promise(r => setTimeout(r, Math.min(30000, 5000 + n * 3000)));
+        }
       }
-      saved[i] = a.code; tabMark(); status();
-      const d = r.detail, chip = t => { const v = VERDICT[t.v] || VERDICT.ERR; return `<span class="chip ${v[1]}" title="${v[0]}">${t.v}</span>`; };
-      if (cur === i) {
-        out.className = 'cout ' + (d.passed === d.total ? 'ok' : 'bad');
-        out.innerHTML = `<b>Bài ${i + 1}: đạt ${d.passed}/${d.total} test — ${r.score}/${r.max} điểm</b> <small>(tạm tính, em vẫn sửa và nộp lại được)</small><div class="tests">${d.tests.map((t, k) => `<span class="tcase">Test ${k + 1} ${chip(t)}</span>`).join('')}</div>${testsView(d)}`;
-      }
-    } catch (e) { out.className = 'cout bad'; out.textContent = e.message; }
-    finally { busy = false; b.disabled = false; }
+      gshow();
+    }
+    gw = false;
   };
+  if ($('#grade1')) {
+    const cr = $('#grade1').parentNode, g = document.createElement('div'); g.id = 'gst'; g.className = 'gst'; cr.parentNode.insertBefore(g, cr.nextSibling);
+    $('#grade1').onclick = async () => {
+      const a = { ...entry(cur) }, i = cur; if (!a.code.trim()) return alert('Em chưa viết chương trình cho bài này.');
+      try { await api('submitProblem', { ...ids(), pi: i, lang: a.lang, code: a.code }); } catch (e) { return alert(e.message); }
+      saved[i] = a.code; tabMark(); status();
+      const k = gq.findIndex(x => x.i === i); if (k >= 0) gq.splice(k, 1);
+      gq.push({ i, a }); gs[i] = '⏳ đang chờ chấm…'; gshow(); gwork();
+    };
+  }
   if ($('#subp')) $('#subp').onclick = async () => {
     const a = entry(cur); if (!a.code.trim()) return alert('Em chưa viết chương trình cho bài này.');
     const i = cur, b = $('#subp'); b.disabled = true;
