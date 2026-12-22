@@ -173,6 +173,7 @@ function editCode(e) {
       ${groupSelects(x)}
       <label>Thời gian (phút, 0 = không giới hạn)<input type="number" min="0" id="duration" value="${x.duration}"></label>
       <label>Số lần rời màn hình thì tự thu bài (0 = không thu)<input type="number" min="0" id="maxVio" value="${x.maxViolations ?? 2}"></label>
+      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="tabKick" ${x.tabKick ? 'checked' : ''}> Chuyển sang tab/cửa sổ trình duyệt khác thì thu bài ngay</label>
       <label>Mở lúc (bỏ trống nếu không hẹn)<input type="datetime-local" id="opensAt" value="${local(x.opensAt)}"></label>
       <label>Đóng lúc (bỏ trống nếu không hẹn)<input type="datetime-local" id="closesAt" value="${local(x.closesAt)}"></label></div>
       <p>${chk('monitor', x.monitor, 'Giám sát màn hình (học sinh phải chia sẻ toàn bộ màn hình, rời màn hình bị ghi nhận)')}</p>
@@ -186,7 +187,7 @@ function editCode(e) {
   };
   const grab = () => {
     // Lưu lại những gì đang gõ trước khi vẽ lại giao diện
-    if ($('#title')) Object.assign(x, { program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value,
+    if ($('#title')) Object.assign(x, { program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked,
       opensAt: $('#opensAt').value ? new Date($('#opensAt').value).getTime() : 0, closesAt: $('#closesAt').value ? new Date($('#closesAt').value).getTime() : 0,
       monitor: $('#monitor').checked, shareCode: $('#shareCode').checked, allowRedo: $('#allowRedo').checked, publish: $('#publish').checked, showTests: $('#showTests').checked, mode: $('#mode').value, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value) });
     problems.forEach((p, i) => {
@@ -287,7 +288,7 @@ function editCode(e) {
     $('#save').onclick = guard(async () => {
       grab();
       const time = id => $(id).value ? new Date($(id).value).getTime() : 0;
-      const exam = { id: x.id, kind: 'code', program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value,
+      const exam = { id: x.id, kind: 'code', program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked,
         opensAt: time('#opensAt'), closesAt: time('#closesAt'), monitor: $('#monitor').checked, shareCode: $('#shareCode').checked, allowRedo: $('#allowRedo').checked, publish: $('#publish').checked, showTests: $('#showTests').checked, mode: $('#mode').value, lobby: x.lobby !== false, open: !!x.open,
         classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), problems };
       // Mỗi bài tải bộ test lên riêng (chỉ bài nào có thay đổi), rồi mới lưu đề nên không bị giới hạn dung lượng

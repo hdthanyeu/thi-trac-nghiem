@@ -290,7 +290,8 @@ function edit(e) {
     <label>Điểm mỗi câu Phần III (Toán: 0.5)<input type="number" step="0.05" id="psa" value="${x.points.sa}"></label></div>
     <p><b>Số câu mỗi học sinh làm</b> <span class="muted">(rút ngẫu nhiên từ ngân hàng đề; để trống = lấy tất cả, 0 = bỏ phần đó)</span></p><div class="grid">
     ${[['mc', 'I'], ['tf', 'II'], ['sa', 'III']].map(([t, r]) => `<label>Số câu Phần ${r}<input type="number" min="0" step="1" id="n${t}" value="${pick[t] ?? ''}" placeholder="Tất cả"></label>`).join('')}
-    <label>Rời màn hình mấy lần thì tự thu bài (0 = không thu)<input type="number" min="0" step="1" id="maxVio" value="${x.maxViolations ?? 2}"></label></div>
+    <label>Rời màn hình mấy lần thì tự thu bài (0 = không thu)<input type="number" min="0" step="1" id="maxVio" value="${x.maxViolations ?? 2}"></label>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="tabKick" ${x.tabKick ? 'checked' : ''}> Chuyển sang tab/cửa sổ trình duyệt khác thì thu bài ngay</label></div>
     <p><b>Lớp được thi</b> (không chọn = tất cả)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
     <div class="grid">${chk('shuffleQ', x.shuffleQ, 'Đảo thứ tự câu')}${chk('shuffleA', x.shuffleA, 'Đảo phương án và ý a, b, c, d')}${chk('monitor', x.monitor, 'Giám sát màn hình')}${chk('allowPhone', x.allowPhone !== false, 'Cho phép thi trên điện thoại (chỉ ghi số lần rời màn hình)')}</div></div>
     <div class="card"><h3>Nội dung đề</h3><p class="muted">Tải file Word (.docx) hoặc dán văn bản. Đáp án đúng: gạch chân chữ cái A/B/C/D trong Word, hoặc thêm dấu * phía trước, hoặc dòng "Đáp án: B". Công thức gõ dạng $...$ (LaTeX); công thức Equation của Word cần đổi sang LaTeX hoặc chụp thành ảnh.</p>
@@ -324,7 +325,7 @@ function edit(e) {
     const used = JSON.stringify(p.questions), time = id => $(id).value ? new Date($(id).value).getTime() : 0;
     const exam = { id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, mode: $('#mode').value, duration: $('#duration').value,
       showAnswers: $('#showAnswers').value, opensAt: time('#opensAt'), closesAt: time('#closesAt'),
-      pick: { mc: $('#nmc').value, tf: $('#ntf').value, sa: $('#nsa').value }, maxViolations: $('#maxVio').value,
+      pick: { mc: $('#nmc').value, tf: $('#ntf').value, sa: $('#nsa').value }, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked,
       points: { mc: $('#pmc').value, tf: $('#ptf').value, sa: $('#psa').value }, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value),
       shuffleQ: $('#shuffleQ').checked, shuffleA: $('#shuffleA').checked, monitor: $('#monitor').checked, allowPhone: $('#allowPhone').checked, lobby: x.lobby !== false, open: !!x.open,
       questions: p.questions, images: Object.fromEntries(Object.entries(images).filter(([k]) => used.includes(`[[img:${k}]]`))) };

@@ -469,6 +469,7 @@ const student = {
     const done = await getH('res:' + exam.id, att.id);
     if (done) return { result: await resultFor(exam, att, done) };
     const violations = await redis('HINCRBY', 'vio:' + exam.id, att.id, 1);
+    if (b.tab === true && exam.tabKick === true && exam.mode !== 'practice') return { violations, max, result: await resultFor(exam, att, await finish(exam, att, b.answers, 'violation', true)) }; // chuyển sang tab khác: thu bài ngay
     if (!max || violations < max) return { violations, max };
     return { violations, max, result: await resultFor(exam, att, await finish(exam, att, b.answers, 'violation', true)) };
   },
@@ -642,7 +643,7 @@ const student = {
 async function session(exam, att) {
   const ps = isCode(exam) ? await getH('ps:' + exam.id, att.id) || {} : {};
   return getH('ans:' + exam.id, att.id).then(answers => ({
-    attemptId: att.id, key: att.key, examId: exam.id, title: exam.title, mode: exam.mode, maxViolations: maxVio(exam), monitor: exam.monitor, allowPhone: exam.allowPhone !== false,
+    attemptId: att.id, key: att.key, examId: exam.id, title: exam.title, mode: exam.mode, maxViolations: maxVio(exam), tabKick: exam.tabKick === true && exam.mode !== 'practice', monitor: exam.monitor, allowPhone: exam.allowPhone !== false,
     name: att.name, cls: att.cls, deadline: att.deadline, serverNow: Date.now(), answers: answers || [], submitted: Object.keys(ps).map(Number),
     ...(isCode(exam) ? { kind: 'code', problems: publicProblems(exam), questions: [], images: {} } : { images: exam.images, questions: publicQuestions(exam, att.layout) }) }));
 }
@@ -708,7 +709,7 @@ async function saveCodeExam(e) {
     title: String(e.title).trim(), subject: String(e.subject || ''), ...groupOf(e), mode: e.mode === 'practice' ? 'practice' : 'exam',
     duration: e.mode === 'practice' ? 0 : num(e.duration, 45, 0, 600), classes: (e.classes || []).map(String), open: !!e.open, lobby: e.mode !== 'practice' && e.lobby !== false,
     scoring: 'sum', publish: e.publish === true, showTests: e.showTests === true, shareCode: e.shareCode === true, allowRedo: e.allowRedo === true, monitor: e.mode !== 'practice' && !!e.monitor, allowPhone: false, showAnswers: 'never', opensAt: num(e.opensAt, 0, 0, 1e15), closesAt: num(e.closesAt, 0, 0, 1e15),
-    maxViolations: count(e.maxViolations) ?? 2, problems, questions: [], images: {}, points: { mc: 0, tf: 0, sa: 0 }, pick: {} };
+    maxViolations: count(e.maxViolations) ?? 2, tabKick: e.tabKick === true, problems, questions: [], images: {}, points: { mc: 0, tf: 0, sa: 0 }, pick: {} };
   out.hold = lobbyOn(out) && (out.open && !old?.open ? true : !!old?.hold);
   if (out.open && !old?.open && out.opensAt && out.opensAt < Date.now() - 12 * 3600000) out.opensAt = 0;
   await setH('exams', out.id, out);
@@ -938,7 +939,7 @@ const admin = {
       shuffleQ: !!e.shuffleQ, shuffleA: !!e.shuffleA, monitor: e.mode !== 'practice' && !!e.monitor, allowPhone: e.allowPhone !== false,
       showAnswers: ['now', 'never', 'all'].includes(e.showAnswers) ? e.showAnswers : 'never',
       opensAt: num(e.opensAt, 0), closesAt: num(e.closesAt, 0),
-      pick: { mc: count(e.pick?.mc), tf: count(e.pick?.tf), sa: count(e.pick?.sa) }, maxViolations: count(e.maxViolations) ?? 2,
+      pick: { mc: count(e.pick?.mc), tf: count(e.pick?.tf), sa: count(e.pick?.sa) }, maxViolations: count(e.maxViolations) ?? 2, tabKick: e.tabKick === true,
       points: { mc: num(e.points?.mc, .25), tf: num(e.points?.tf, 1), sa: num(e.points?.sa, .25) },
       questions: e.questions, images: e.images || {} };
     need(total(out), 'Số câu mỗi phần đang bằng 0 hết. Hãy nhập lại.');

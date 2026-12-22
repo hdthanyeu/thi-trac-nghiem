@@ -417,6 +417,13 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   const rkT = await call('submissions', { token: T, id: mkq.id }), rkS = await call('board', iq5);
   assert.deepEqual(rkT.rank.map(r => [r.id, r.score, r.ok, r.bad, r.done]).sort(), rkS.rows.map(r => [r.id, r.score, r.ok, r.bad, r.done]).sort(), 'bảng xếp hạng phòng thi và giáo viên phải giống nhau');
   assert.equal(rkT.max, rkS.max); assert.equal(rkT.rows.length, rkS.subs.length);
+  // Chuyển tab thì thu bài ngay (khi giáo viên bật), rời màn hình thường vẫn tính theo số lần
+  const mkt = await call('saveExam', { token: T, exam: { kind: 'code', title: 'Thu bài khi chuyển tab', subject: 'Tin', open: true, lobby: false, classes: ['11B'], duration: 30, monitor: false, maxViolations: 5, tabKick: true, problems: [{ title: 'A', statement: 'x', points: 10, tests: [{ in: '1\n', out: '1\n' }] }] } });
+  const stk = await call('start', { examId: mkt.id, name: 'Phạm Văn Dũng', cls: '11B', device: 'device-tab1' }), idk = { examId: mkt.id, attemptId: stk.attemptId, key: stk.key };
+  assert.equal(stk.tabKick, true);
+  const e1 = await call('event', { ...idk, answers: [] }); assert.ok(!e1.result && e1.violations === 1, 'rời màn hình thường chưa thu bài');
+  const e2 = await call('event', { ...idk, answers: [], tab: true }); assert.ok(e2.result, 'chuyển tab thì thu bài ngay');
+  await call('deleteExam', { token: T, id: mkt.id }).catch(() => {});
   await call('deleteExam', { token: T, id: mkq.id }).catch(() => {});
   // Xem lại bài, xem code của bạn, nộp lại sau khi hết giờ
   const mk4 = await call('saveExam', { token: T, exam: { kind: 'code', title: 'Chia sẻ', subject: 'Tin', open: true, lobby: false, classes: ['11B', '12A1'], duration: 30, monitor: false, shareCode: true, allowRedo: true, problems: [

@@ -346,11 +346,11 @@ function startShots() {
   setTimeout(() => { shoot(); clearInterval(shooter); shooter = setInterval(shoot, 45000); }, 2000 + Math.random() * 8000);
 }
 
-async function violation() {
+async function violation(tab) {
   if (!S || S.mode !== 'exam' || submitting || Date.now() - lastWarn < 1500 || !$('#timer')) return;
   lastWarn = Date.now();
   try {
-    const r = await api('event', { ...ids(), answers });
+    const r = await api('event', { ...ids(), answers, tab: tab === true });
     if (r.result) { submitting = true; return showResult(r.result); }
     const msg = `Cảnh báo: em đã rời màn hình thi ${r.violations} lần.` + (r.max ? ` Đủ ${r.max} lần bài sẽ tự động bị thu.` : '');
     let w = $('#warn');
@@ -358,7 +358,7 @@ async function violation() {
     w.textContent = msg + ' (Bấm để đóng)'; w.onclick = () => w.remove();
   } catch {}
 }
-document.addEventListener('visibilitychange', () => document.hidden && violation());
+document.addEventListener('visibilitychange', () => document.hidden && violation(true));
 let outFocus = false;
 window.addEventListener('blur', () => { outFocus = true; violation(); });
 window.addEventListener('focus', () => { outFocus = false; });
