@@ -296,25 +296,31 @@ function editCode(e) {
       const todo = problems.map((p, i) => ({ p, i })).filter(({ p }) => p.tests && !(p.tk && p._sig === sig(p.tests)));
       const show = t => { if (btn) btn.textContent = t; };
       try {
-        const jobs = [];
-        for (const t of todo) {
-          show(`Đang nén bộ test bài ${t.i + 1}…`);
-          const tests = t.p.tests.slice(0, 100).map(q => ({ in: String(q.in).replace(/\r/g, ''), out: String(q.out).replace(/\r/g, ''), w: q.w }));
-          t.tmeta = tests.map(q => [q.in.split('\n').filter(Boolean).length, q.out.split('\n').filter(Boolean).length, Number(q.w) || 1]);
-          t.key = 'k' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-5);
-          const b64 = await gzipB64(tests);
-          if (b64 == null) { t.plain = tests; continue; }
-          t.n = Math.ceil(b64.length / 700000); if (t.n > 60) throw new Error(`Bài ${t.i + 1}: bộ test quá lớn (sau khi nén vẫn hơn 40 MB). Hãy bớt test hoặc rút gọn dữ liệu.`);
-          for (let n = 0; n < t.n; n++) jobs.push({ t, n, data: b64.slice(n * 700000, (n + 1) * 700000) });
-        }
-        let sent = 0; const total = jobs.reduce((a, j) => a + j.data.length, 0), mb = v => (v / 1e6).toFixed(1);
-        let next = 0;
-        await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, async () => { while (next < jobs.length) { const j = jobs[next++]; await call('putTestPart', { key: j.t.key, i: j.n, data: j.data }).catch(e => { throw new Error(`Bài ${j.t.i + 1}: ${e.message}`); }); sent += j.data.length; show(`Đang tải ${mb(sent)}/${mb(total)} MB…`); } }));
-        for (const t of todo) {
-          show(`Đang xác nhận bài ${t.i + 1}…`);
+        // Nén bài này trong lúc các bài trước đang tải lên; mảnh lớn hơn, 8 luồng song song, xác nhận các bài cùng lúc
+        const PART = 2000000; let sent = 0, all = 0, active = 0; const mb = v => (v / 1e6).toFixed(1), q = []; let wake;
+        const pump = async () => { for (;;) { const j = q.shift(); if (!j) { if (done && !active) return; await new Promise(r => { wake = r; setTimeout(r, 60); }); continue; }
+          active++; try { await call('putTestPart', { key: j.t.key, i: j.n, data: j.data }).catch(e => { throw new Error(`Bài ${j.t.i + 1}: ${e.message}`); }); sent += j.data.length; show(`Đang tải ${mb(sent)}/${mb(all)} MB…`); } finally { active--; } } };
+        let done = false;
+        const workers = Array.from({ length: 8 }, pump);
+        const compress = (async () => {
+          for (const t of todo) {
+            show(`Đang nén bộ test bài ${t.i + 1}…`);
+            const tests = t.p.tests.slice(0, 100).map(q2 => ({ in: String(q2.in).replace(/\r/g, ''), out: String(q2.out).replace(/\r/g, ''), w: q2.w }));
+            t.tmeta = tests.map(q2 => [q2.in.split('\n').filter(Boolean).length, q2.out.split('\n').filter(Boolean).length, Number(q2.w) || 1]);
+            t.key = 'k' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-5);
+            const b64 = await gzipB64(tests);
+            if (b64 == null) { t.plain = tests; continue; }
+            t.n = Math.ceil(b64.length / PART); if (t.n > 60) throw new Error(`Bài ${t.i + 1}: bộ test quá lớn (sau khi nén vẫn hơn 100 MB). Hãy bớt test hoặc rút gọn dữ liệu.`);
+            all += b64.length; for (let n = 0; n < t.n; n++) q.push({ t, n, data: b64.slice(n * PART, (n + 1) * PART) }); wake?.();
+          }
+        })();
+        try { await compress; } finally { done = true; wake?.(); }
+        await Promise.all(workers);
+        show('Đang xác nhận các bài…');
+        await Promise.all(todo.map(async t => {
           const r = t.plain ? await call('putTests', { key: t.key, tests: t.plain }) : await call('commitTests', { key: t.key, n: t.n, tmeta: t.tmeta });
           t.p.tk = t.key; t.p.tmeta = r.tmeta; t.p._sig = sig(t.p.tests);
-        }
+        }));
       } catch (e) { show(label); throw e; }
       const slim = { ...exam, problems: problems.map(({ tests, _sig, samples, ...p }) => p) };
       if (JSON.stringify(slim).length > 4000000) { if (btn) btn.textContent = label; return alert('Phần đề bài (Word/hình) quá lớn, hãy bớt tệp hoặc bỏ tick "Giữ nguyên định dạng".'); }
@@ -390,11 +396,9 @@ async function gradeLoop(id, all, say) {
 // Danh sách nộp bài / bảng xếp hạng kiểu bảng chấm; bấm "Xem chi tiết" để xem mã nguồn
 async function submissionsPage(id, exam, tab) {
   clearInterval(poll);
-  const [sub, res, ge] = await Promise.all([call('submissions', { id }), call('results', { id }), call('getExam', { id })]);
+  const [sub, ge] = await Promise.all([call('submissions', { id }), call('getExam', { id })]);
   exam = ge.exam;
-  const max = exam.scoring === 'sum' ? +exam.problems.reduce((a, p) => a + (Number(p.points) || 10), 0).toFixed(2) : 10;
-  const by = {}; sub.rows.forEach(r => (by[r.aid] ||= []).push(r));
-  const rank = res.rows.filter(r => r.submittedAt).map(r => ({ id: r.id, name: r.name, cls: r.cls, total: exam.problems.length, done: (by[r.id] || []).length, score: r.pending ? null : r.score, pending: r.pending, ok: r.ok ?? 0, bad: r.bad ?? 0, at: r.gradedAt || r.submittedAt }));
+  const max = sub.max, rank = sub.rank; // cùng một nguồn số liệu với bảng xếp hạng trong phòng thi
   app.innerHTML = `<button class="alt" id="back">← Kết quả</button> <button id="t1" class="${tab === 'list' ? '' : 'alt'}">📋 Danh sách nộp bài (${sub.rows.length})</button> <button id="t2" class="${tab === 'rank' ? '' : 'alt'}">🏆 Bảng xếp hạng</button> <button class="alt" id="rf">Làm mới</button>
     <h2>${esc(exam.title)}</h2><div id="subbox"></div>`;
   $('#back').onclick = guard(() => results(id)); $('#t1').onclick = guard(() => submissionsPage(id, exam, 'list')); $('#t2').onclick = guard(() => submissionsPage(id, exam, 'rank')); $('#rf').onclick = guard(() => submissionsPage(id, exam, tab));

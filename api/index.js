@@ -145,7 +145,7 @@ async function judged(f) {
 const packT = list => 'gz:' + gzipSync(JSON.stringify(list), { level: 6 }).toString('base64');
 const unpackT = raw => !raw ? [] : raw.startsWith('gz:') ? JSON.parse(gunzipSync(Buffer.from(raw.slice(3), 'base64')).toString()) : JSON.parse(raw);
 // Bộ test rất lớn được cắt thành nhiều mảnh: tst:<tk> = "gzn:<số mảnh>", mảnh nằm ở tst:<tk>:<i>
-const readT = async tk => { const raw = await redis('GET', 'tst:' + tk); if (!raw?.startsWith('gzn:')) return unpackT(raw); const n = Number(raw.slice(4)); let b = ''; for (let i = 0; i < n; i += 4) b += (await redis('MGET', ...Array.from({ length: Math.min(4, n - i) }, (_, k) => 'tst:' + tk + ':' + (i + k)))).join(''); return unpackT('gz:' + b); };
+const readT = async tk => { const raw = await redis('GET', 'tst:' + tk); if (!raw?.startsWith('gzn:')) return unpackT(raw); const n = Number(raw.slice(4)); const gs = []; for (let i = 0; i < n; i += 3) gs.push(redis('MGET', ...Array.from({ length: Math.min(3, n - i) }, (_, k) => 'tst:' + tk + ':' + (i + k)))); return unpackT('gz:' + (await Promise.all(gs)).map(g => g.join('')).join('')); };
 const tstKeys = async tk => { const raw = await redis('GET', 'tst:' + tk); return ['tst:' + tk, ...(raw?.startsWith('gzn:') ? Array.from({ length: Number(raw.slice(4)) }, (_, i) => 'tst:' + tk + ':' + i) : [])]; };
 const pver = p => [p.tk, p.timeLimit, p.memLimit, p.cmp, p.points].join('|');
 const testsFor = (exam, p) => cached('ct:' + (p.tk || exam.id + ':' + p.id), async () => p.tk ? readT(p.tk) : (JSON.parse(await redis('GET', 'code:' + exam.id) || '{}')[p.id] || []));
@@ -180,7 +180,7 @@ function subRows(exam, att, res) {
   return exam.problems.map((p, i) => {
     const d = res.detail?.[i], a = res.answers?.[i];
     if (!a?.code?.trim()) return null;
-    const ts = d?.tests || [], sum = exam.scoring === 'sum', pts = sum ? (p.points || 10) : 100;
+    const ts = d?.tests || [], sum = exam.scoring === 'sum', pts = sum ? (p.points || 1) : 100;
     const v = res.pending || !d ? 'PENDING' : d.compile ? 'CE' : d.total && d.passed === d.total ? 'AC' : VPRI.find(x => ts.some(t => t.v === x)) || 'WA';
     return { aid: att.id, pi: i, name: att.name, cls: att.cls, at: res.gradedAt || res.at, title: p.title, lang: a.lang || d?.lang || '', v,
       ms: Math.round(Math.max(0, ...ts.map(t => Number(t.t) || 0)) * 1000), mb: +(Math.max(0, ...ts.map(t => t.m || 0)) / 1024).toFixed(1),
@@ -188,6 +188,30 @@ function subRows(exam, att, res) {
   }).filter(Boolean);
 }
 const codeMax = e => +e.problems.reduce((s, p) => s + (p.points || 1), 0).toFixed(3);
+
+// Kết quả tạm của một học sinh từ các bài đã "Nộp bài này" (khi chưa kết thúc bài thi)
+function provRes(exam, ps) {
+  const ent = Object.entries(ps || {}).filter(([i, x]) => x.g && exam.problems[i] && x.v === pver(exam.problems[i]));
+  if (!ent.length) return null;
+  const answers = exam.problems.map(() => null), detail = exam.problems.map(() => null); let at = 0, raw = 0;
+  for (const [i, x] of ent) { const p = exam.problems[i]; answers[i] = { lang: x.lang, code: x.code }; detail[i] = { title: p.title, lang: x.lang, ...x.g }; at = Math.max(at, x.gat || 0); if (x.g.weight) raw += (p.points || 1) * x.g.earned / x.g.weight; }
+  const max = codeMax(exam);
+  return { answers, detail, gradedAt: at, at, prov: true, score: exam.scoring === 'sum' ? +raw.toFixed(2) : max ? +(raw / max * 10).toFixed(2) : 0 };
+}
+// Một nguồn dữ liệu chung cho "danh sách nộp bài" và "bảng xếp hạng" ở cả phòng thi lẫn trang giáo viên
+function codeBoard(exam, atts, ress, pss) {
+  const merged = { ...ress };
+  for (const a of Object.values(atts)) if (!merged[a.id]) { const r = provRes(exam, pss?.[a.id]); if (r) merged[a.id] = r; }
+  const list = Object.values(atts).filter(a => merged[a.id]);
+  const rows = list.map(a => {
+    const r = merged[a.id], base = { id: a.id, name: a.name, cls: a.cls, total: exam.problems.length };
+    if (r.pending || !r.detail) return { ...base, pending: true };
+    const ds = r.detail.filter(Boolean), ok = ds.reduce((x, d) => x + d.passed, 0), all = ds.reduce((x, d) => x + d.total, 0);
+    return { ...base, done: (r.answers || []).filter(x => x?.code?.trim()).length, score: r.score, ok, bad: all - ok, at: r.gradedAt || r.at };
+  });
+  const subs = list.flatMap(a => subRows(exam, a, merged[a.id]).map(x => ({ ...x, code: a.code }))).sort((x, y) => y.at - x.at);
+  return { rows, subs, max: exam.scoring === 'sum' ? codeMax(exam) : 10 };
+}
 
 // Kiểm tra họ tên, lớp (và mã nếu trùng tên) theo danh sách giáo viên nhập
 async function identify(exam, { name, cls, code }) {
@@ -544,16 +568,9 @@ const student = {
     const { att, exam } = await getAttempt(b), mine = await getH('res:' + exam.id, att.id);
     need(isCode(exam) && mine, 'Em chưa nộp bài.');
     if (exam.publish !== true) return { published: false };
-    const [atts, ress] = await Promise.all([allH('att:' + exam.id), allH('res:' + exam.id)]);
-    const rows = Object.values(atts).filter(a => ress[a.id]).map(a => {
-      const r = ress[a.id], base = { id: a.id, name: a.name, cls: a.cls, total: exam.problems.length };
-      if (r.pending || !r.detail) return { ...base, pending: true };
-      const ok = r.detail.reduce((x, d) => x + d.passed, 0), all = r.detail.reduce((x, d) => x + d.total, 0);
-      return { ...base, done: (r.answers || []).filter(x => x?.code?.trim()).length, score: r.score, ok, bad: all - ok, at: r.gradedAt || r.at };
-    }).sort((x, y) => (y.score ?? -1) - (x.score ?? -1) || x.name.localeCompare(y.name, 'vi'));
-    const showTests = exam.showTests === true, share = exam.shareCode === true && await examEnded(exam);
-    const subs = Object.values(atts).filter(a => ress[a.id]).flatMap(a => subRows(exam, a, ress[a.id])).sort((x, y) => y.at - x.at);
-    return { published: true, subs, share, showTests, max: exam.scoring === 'sum' ? codeMax(exam) : 10, rows, mineId: att.id,
+    const [atts, ress, pss] = await Promise.all([allH('att:' + exam.id), allH('res:' + exam.id), allH('ps:' + exam.id)]);
+    const bd = codeBoard(exam, atts, ress, pss), showTests = exam.showTests === true, share = exam.shareCode === true && await examEnded(exam);
+    return { published: true, subs: bd.subs.map(({ code, ...x }) => x), share, showTests, max: bd.max, rows: bd.rows, mineId: att.id,
       mine: mine.pending || !mine.detail ? null : { score: mine.score, detail: publicDetail(mine.detail, showTests ? await failTests(exam, mine.detail) : null) } };
   },
 
@@ -596,17 +613,8 @@ const student = {
     const { att, exam } = await getAttempt(b);
     need(isCode(exam), 'Đề này không có bảng xếp hạng.');
     if (exam.publish !== true) return { published: false };
-    const rows = await cached('lb:' + exam.id, async () => {
-      const [atts, pss, ress] = await Promise.all([allH('att:' + exam.id), allH('ps:' + exam.id), allH('res:' + exam.id)]);
-      return Object.values(atts).map(a => {
-        const r = ress[a.id], base = { id: a.id, name: a.name, cls: a.cls, total: exam.problems.length };
-        if (r?.detail && !r.pending) { const ok = r.detail.reduce((x, d) => x + d.passed, 0), all = r.detail.reduce((x, d) => x + d.total, 0); return { ...base, done: (r.answers || []).filter(x => x?.code?.trim()).length, score: r.score, ok, bad: all - ok, at: r.gradedAt || r.at }; }
-        let raw = 0, ok = 0, all = 0, n = 0, at = 0;
-        for (const [i, x] of Object.entries(pss[a.id] || {})) { const p = exam.problems[i]; if (!x.g || !p) continue; n++; raw += x.g.weight ? (p.points || 1) * x.g.earned / x.g.weight : 0; ok += x.g.passed; all += x.g.total; at = Math.max(at, x.gat || 0); }
-        return n ? { ...base, done: n, score: exam.scoring === 'sum' ? +raw.toFixed(2) : +(raw / codeMax(exam) * 10).toFixed(2), ok, bad: all - ok, at } : null;
-      }).filter(Boolean);
-    });
-    return { published: true, rows, max: exam.scoring === 'sum' ? codeMax(exam) : 10, mineId: att.id };
+    const bd = await cached('lb:' + exam.id, async () => { const [atts, ress, pss] = await Promise.all([allH('att:' + exam.id), allH('res:' + exam.id), allH('ps:' + exam.id)]); const r = codeBoard(exam, atts, ress, pss); return { rows: r.rows, subs: r.subs.map(({ code, ...x }) => x), max: r.max }; });
+    return { published: true, rows: bd.rows, subs: bd.subs, max: bd.max, mineId: att.id };
   },
 
   // Chấm ngầm: máy học sinh tự gọi sau khi nộp, kết quả không trả về cho học sinh
@@ -890,7 +898,7 @@ const admin = {
   },
   // Bộ test lớn: tải lên từng mảnh nhỏ (song song), rồi xác nhận một lần
   async putTestPart({ key, i, data }) {
-    need(/^[\w-]{8,30}$/.test(key || '') && Number.isInteger(i) && i >= 0 && i < 60 && typeof data === 'string' && data.length <= 900000 && /^[A-Za-z0-9+/=]*$/.test(data), 'Mảnh dữ liệu không hợp lệ.');
+    need(/^[\w-]{8,30}$/.test(key || '') && Number.isInteger(i) && i >= 0 && i < 60 && typeof data === 'string' && data.length <= 2100000 && /^[A-Za-z0-9+/=]*$/.test(data), 'Mảnh dữ liệu không hợp lệ.');
     await redis('SET', 'tst:' + key + ':' + i, data); return {};
   },
   async commitTests({ key, n, tmeta }) {
@@ -976,8 +984,9 @@ const admin = {
   },
   async submissions({ id }) {
     const exam = await getH('exams', id); need(isCode(exam), 'Không phải đề lập trình.');
-    const [att, res] = [await allH('att:' + id), await allH('res:' + id)];
-    return { rows: Object.values(att).filter(a => res[a.id]).flatMap(a => subRows(exam, a, res[a.id]).map(r => ({ ...r, code: a.code }))).sort((x, y) => y.at - x.at) };
+    const [atts, ress, pss] = await Promise.all([allH('att:' + id), allH('res:' + id), allH('ps:' + id)]);
+    const bd = codeBoard(exam, atts, ress, pss);
+    return { rows: bd.subs.map(r => ({ ...r })), rank: bd.rows, max: bd.max };
   },
   async papers({ id, attemptIds }) {
     const exam = await getH('exams', id); need(exam, 'Không có đề.');

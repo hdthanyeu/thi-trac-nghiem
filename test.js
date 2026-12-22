@@ -414,6 +414,9 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   const sq5fin = await call('submit', { ...iq5, answers: [null, { lang: 'python', code: 'print(int(input())**2)' }] }); assert.equal(sq5fin.code, 200);
   await call('gradeBg', iq5);
   assert.equal((await call('results', { token: T, id: mkq.id })).rows.find(r => r.id === sq5.attemptId).score, 4, 'kết quả nộp từng bài được dùng lại');
+  const rkT = await call('submissions', { token: T, id: mkq.id }), rkS = await call('board', iq5);
+  assert.deepEqual(rkT.rank.map(r => [r.id, r.score, r.ok, r.bad, r.done]).sort(), rkS.rows.map(r => [r.id, r.score, r.ok, r.bad, r.done]).sort(), 'bảng xếp hạng phòng thi và giáo viên phải giống nhau');
+  assert.equal(rkT.max, rkS.max); assert.equal(rkT.rows.length, rkS.subs.length);
   await call('deleteExam', { token: T, id: mkq.id }).catch(() => {});
   // Xem lại bài, xem code của bạn, nộp lại sau khi hết giờ
   const mk4 = await call('saveExam', { token: T, exam: { kind: 'code', title: 'Chia sẻ', subject: 'Tin', open: true, lobby: false, classes: ['11B', '12A1'], duration: 30, monitor: false, shareCode: true, allowRedo: true, problems: [

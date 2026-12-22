@@ -359,8 +359,14 @@ async function violation() {
   } catch {}
 }
 document.addEventListener('visibilitychange', () => document.hidden && violation());
-window.addEventListener('blur', violation);
+let outFocus = false;
+window.addEventListener('blur', () => { outFocus = true; violation(); });
+window.addEventListener('focus', () => { outFocus = false; });
 document.addEventListener('fullscreenchange', () => !document.fullscreenElement && stream && violation());
+// Đang toàn màn hình mà con trỏ rời khỏi trang (vào thanh "đang chia sẻ màn hình", nút Hide, hoặc màn hình khác) cũng tính là rời màn hình thi
+document.documentElement.addEventListener('mouseleave', e => { if (document.fullscreenElement && stream && S?.mode === 'exam' && (e.relatedTarget == null)) violation(); });
+// Phòng khi trình duyệt không báo blur: kiểm tra trang còn được focus không
+setInterval(() => { if (stream && S?.mode === 'exam' && $('#timer') && !document.hasFocus() && !outFocus) { outFocus = true; violation(); } }, 2000);
 ['copy', 'contextmenu'].forEach(t => document.addEventListener(t, e => S?.mode === 'exam' && !e.target.closest?.('.CodeMirror, .src') && e.preventDefault()));
 
 async function submit() {
