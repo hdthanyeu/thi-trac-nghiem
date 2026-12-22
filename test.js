@@ -435,6 +435,35 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   await call('allowRetake', { token: T, id: mkt.id, attemptId: stk2.attemptId });
   const stk3 = await call('start', { examId: mkt.id, name: 'Võ Thị Em', cls: '11B', device: 'device-tab2' });
   rk = (await call('results', { token: T, id: mkt.id })).rows.find(r => r.id === stk3.attemptId); assert.equal(rk.retakes, 1, 'đếm lần thi lại'); assert.equal(rk.awayMs, 0);
+  // Thi lại: giữ code lần trước; bài đã "Nộp bài này" bị khoá, bài chỉ "Lưu" vẫn làm tiếp
+  const mkr = await call('saveExam', { token: T, exam: { kind: 'code', title: 'Thi lại giữ code', subject: 'Tin', open: true, lobby: false, classes: ['11B'], duration: 30, monitor: false, problems: [
+    { title: 'A', statement: 'x', points: 5, tests: [{ in: '3\n', out: '9\n' }] }, { title: 'B', statement: 'y', points: 5, tests: [{ in: '2\n', out: '4\n' }] }] } });
+  const str1 = await call('start', { examId: mkr.id, name: 'Phạm Văn Dũng', cls: '11B', device: 'device-rk1' }), idr1 = { examId: mkr.id, attemptId: str1.attemptId, key: str1.key };
+  const codeA = 'print(int(input())**2)', codeB = 'print(1)';
+  assert.equal((await call('gradeOne', { ...idr1, pi: 0, lang: 'python', code: codeA })).code, 200);
+  assert.equal((await call('submitProblem', { ...idr1, pi: 1, lang: 'python', code: codeB })).code, 200);
+  await call('save', { ...idr1, answers: [{ lang: 'python', code: codeA }, { lang: 'python', code: codeB }] });
+  await call('allowRetake', { token: T, id: mkr.id, attemptId: str1.attemptId });
+  const str2 = await call('start', { examId: mkr.id, name: 'Phạm Văn Dũng', cls: '11B', device: 'device-rk1' }), idr2 = { examId: mkr.id, attemptId: str2.attemptId, key: str2.key };
+  assert.equal(str2.code, 200, JSON.stringify(str2)); assert.deepEqual(str2.locked, [0], 'bài đã nộp bị khoá');
+  const rsr2 = await call("resume", idr2); assert.deepEqual(rsr2.answers.map(a => a?.code), [codeA, codeB], 'code lần trước không mất');
+  assert.notEqual((await call('submitProblem', { ...idr2, pi: 0, lang: 'python', code: 'print(0)' })).code, 200, 'bài đã nộp không nộp lại');
+  assert.notEqual((await call('gradeOne', { ...idr2, pi: 0, lang: 'python', code: 'print(0)' })).code, 200);
+  assert.equal((await call('submitProblem', { ...idr2, pi: 1, lang: 'python', code: 'print(int(input())**2)' })).code, 200, 'bài chỉ lưu vẫn sửa được');
+  await call('save', { ...idr2, answers: [{ lang: 'python', code: 'print(0)' }, { lang: 'python', code: 'print(int(input())**2)' }] });
+  assert.equal((await call('resume', idr2)).answers[0].code, codeA, 'lưu không đè bài đã khoá');
+  const fr = await call('submit', { ...idr2, answers: [{ lang: 'python', code: 'print(0)' }, { lang: 'python', code: 'print(int(input())**2)' }] }); assert.equal(fr.code, 200, JSON.stringify(fr));
+  await call('gradeBg', idr2);
+  assert.equal((await call('results', { token: T, id: mkr.id })).rows.find(r => r.id === str2.attemptId).score, 10, 'chấm bằng code đã khoá của lần trước');
+  // Ảnh màn hình chỉ lưu khi giáo viên đang xem
+  const jpgR = 'data:image/jpeg;base64,AAAA';
+  assert.equal((await call('snapshot', idr2)).want, false, 'chưa ai xem thì không cần ảnh');
+  assert.equal((await call('snapshot', { ...idr2, image: jpgR })).want, false);
+  assert.equal((await call('snapshots', { token: T, id: mkr.id, ids: [str2.attemptId] })).images[str2.attemptId], null);
+  assert.equal((await call('snapshot', idr2)).want, true, 'giáo viên mở xem thì học sinh gửi ảnh');
+  await call('snapshot', { ...idr2, image: jpgR });
+  assert.equal((await call('snapshots', { token: T, id: mkr.id, ids: [str2.attemptId] })).images[str2.attemptId], jpgR);
+  await call('deleteExam', { token: T, id: mkr.id }).catch(() => {});
   await call('deleteExam', { token: T, id: mkt.id }).catch(() => {});
   await call('deleteExam', { token: T, id: mkq.id }).catch(() => {});
   // Xem lại bài, xem code của bạn, nộp lại sau khi hết giờ

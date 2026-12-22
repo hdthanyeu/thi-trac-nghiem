@@ -308,9 +308,9 @@ function open_(data) {
     if (ok) submit();
   };
   }
-  saver = setInterval(save, 30000);
+  saver = setInterval(save, 45000);
   if (stream) {
-    stream.getVideoTracks()[0].onended = () => { stream = null; violation(); clearInterval(saver); clearInterval(shooter); resumeGate(); };
+    stream.getVideoTracks()[0].onended = () => { stream = null; violation(); clearInterval(saver); clearTimeout(shooter); resumeGate(); };
     startShots();
   }
 }
@@ -336,14 +336,19 @@ async function save() {
 function startShots() {
   const v = document.createElement('video'); v.muted = true; v.srcObject = stream; v.play();
   const c = document.createElement('canvas');
-  const shoot = () => {
-    if (!v.videoWidth) return;
-    c.width = 640; c.height = Math.round(640 * v.videoHeight / v.videoWidth);
-    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-    api('snapshot', { ...ids(), image: c.toDataURL('image/jpeg', .45) }).catch(() => {});
+  let want = false;
+  // Chỉ gửi ảnh khi giáo viên đang mở xem; không thì chỉ hỏi nhẹ 1 phút một lần
+  const shoot = async () => {
+    let image;
+    if (want && v.videoWidth) {
+      c.width = 480; c.height = Math.round(480 * v.videoHeight / v.videoWidth);
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      image = c.toDataURL('image/jpeg', .4);
+    }
+    try { want = !!(await api('snapshot', { ...ids(), image })).want; } catch {}
+    clearTimeout(shooter); shooter = setTimeout(shoot, want ? 30000 : 60000);
   };
-  // Lệch giờ ngẫu nhiên để 200 máy không gửi ảnh cùng một lúc
-  setTimeout(() => { shoot(); clearInterval(shooter); shooter = setInterval(shoot, 45000); }, 2000 + Math.random() * 8000);
+  clearTimeout(shooter); shooter = setTimeout(shoot, 2000 + Math.random() * 8000);
 }
 
 // Hộp thoại alert/confirm của chính trang làm trình duyệt báo mất focus: không tính là rời màn hình
@@ -380,7 +385,7 @@ async function submit() {
 }
 
 function stopStream() { stream?.getTracks().forEach(t => { t.onended = null; t.stop(); }); stream = null; }
-function cleanup() { $('#htabs')?.remove(); clearInterval(timer); clearInterval(saver); clearInterval(shooter); $('#timer').textContent = ''; }
+function cleanup() { $('#htabs')?.remove(); clearInterval(timer); clearInterval(saver); clearTimeout(shooter); $('#timer').textContent = ''; }
 
 function showResult(r) {
   setView('result');

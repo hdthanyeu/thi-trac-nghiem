@@ -206,7 +206,14 @@ function codeUI() {
         if (m && (m[0].length >= 2 || /include/.test(ln)) && !c.state.completionActive) c.showHint({ hint: hintFn(entry(cur).lang), completeSingle: false });
       }
     });
-    applyFs();
+    applyFs(); applyLock();
+  };
+  const isLocked = i => !redo && (S.locked || []).includes(i);
+  const applyLock = () => {
+    const lk = isLocked(cur);
+    if (cm) cm.setOption('readOnly', lk ? true : false); else $('#src').readOnly = lk;
+    ['#grade1', '#subp'].forEach(q => { if ($(q)) $(q).disabled = lk; }); $('#lang').disabled = lk;
+    $('#edwrap').classList.toggle('locked', lk);
   };
   const show = i => {
     cur = i; const p = probs[i], a = entry(i);
@@ -215,9 +222,9 @@ function codeUI() {
     $('#lang').innerHTML = p.langs.map(l => `<option value="${l}" ${l === a.lang ? 'selected' : ''}>${LANG[l]}</option>`).join('');
     document.querySelectorAll('.stdin').forEach(t => t.value = stdins[i][+t.dataset.k]); $('#out').textContent = 'Kết quả chạy thử sẽ hiện ở đây.'; $('#out').className = 'cout';
     if (cm) { cm.setOption('mode', modeOf(a.lang)); cm.setValue(a.code); cm.clearHistory(); } else $('#src').value = a.code;
-    status();
+    applyLock(); status();
   };
-  const status = () => { if (!busy && $('#status')) $('#status').textContent = saved[cur] === undefined ? 'Tự động lưu trên máy.' : saved[cur] === entry(cur).code ? '✓ Đã lưu bài này (vẫn sửa được).' : '✎ Em đã sửa sau khi lưu — bấm "Lưu bài này" để lưu lại.'; };
+  const status = () => { if (!busy && $('#status') && isLocked(cur)) { $('#status').textContent = '🔒 Bài này em đã nộp ở lần thi trước nên không sửa được. Em làm các bài còn lại.'; return; } if (!busy && $('#status')) $('#status').textContent = saved[cur] === undefined ? 'Tự động lưu trên máy.' : saved[cur] === entry(cur).code ? '✓ Đã lưu bài này (vẫn sửa được).' : '✎ Em đã sửa sau khi lưu — bấm "Lưu bài này" để lưu lại.'; };
   // Chép dữ liệu mẫu trong đề: bôi đen đoạn chữ trong đề để Copy hoặc đưa thẳng vào một trong 3 ô dữ liệu; khối <pre> có sẵn nút chép
   const copyText = async t => { try { await navigator.clipboard.writeText(t); } catch { const x = document.createElement('textarea'); x.value = t; document.body.appendChild(x); x.select(); document.execCommand('copy'); x.remove(); } };
   const toBox = (k, t) => { const v = t.replace(/\r/g, '').replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim() + '\n'; stdins[cur][k] = v; document.querySelector(`.stdin[data-k="${k}"]`).value = v; };

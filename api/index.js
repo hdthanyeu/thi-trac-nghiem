@@ -111,6 +111,7 @@ async function finish(exam, att, answers, reason, now = false) {
     const clean = cleanCode(exam, final), ps = await getH('ps:' + exam.id, att.id) || {}, pre = {};
     // Bài học sinh đã "lưu" mà lúc nộp máy lại trống (mất mạng...) thì lấy bản đã lưu
     for (const [i, x] of Object.entries(ps)) if (exam.problems[i] && !clean[i]?.code?.trim()) clean[i] = { lang: x.lang, code: x.code };
+    for (const i of att.locked || []) if (ps[i]?.code) clean[i] = { lang: ps[i].lang, code: ps[i].code }; // bài đã khoá từ lần thi trước
     // Bài đã "Nộp bài này" (đã chấm) mà code không đổi thì dùng luôn kết quả, không chấm lại
     for (const [i, x] of Object.entries(ps)) if (x.g && exam.problems[i] && x.v === pver(exam.problems[i]) && clean[i] && clean[i].code === x.code && clean[i].lang === x.lang) pre[i] = x.g;
     // Chấm ngầm: nộp xong là thu bài ngay, bài được chấm sau khi học sinh đã rời trang
@@ -436,6 +437,14 @@ const student = {
     }
     const att = { id, key, name, cls, code: who.code, sKey, device, phone: onPhone, layout: isCode(exam) ? codeLayout(exam) : makeLayout(exam), startedAt: Date.now(),
       deadline: exam.duration ? Date.now() + exam.duration * 60000 : 0 };
+    // Cho thi lại: giữ code lần trước; bài đã "Nộp bài này" bị khoá, bài mới "Lưu" vẫn sửa được
+    const carry = isCode(exam) && !practice ? await getH('carry:' + exam.id, sKey) : null;
+    if (carry) {
+      att.locked = (carry.locked || []).filter(i => exam.problems[i]);
+      await setH('ans:' + exam.id, id, (carry.answers || []).slice(0, att.layout.length));
+      if (Object.keys(carry.ps || {}).length) await setH('ps:' + exam.id, id, carry.ps);
+      await redis('HDEL', 'carry:' + exam.id, sKey);
+    }
     await setH('att:' + exam.id, id, att);
     return session(exam, att);
   },
@@ -461,7 +470,11 @@ const student = {
     if (await getH('res:' + examId, att.id)) return { submitted: true };
     need(!att.deadline || Date.now() <= att.deadline + 30000, 'Đã hết giờ.');
     need(JSON.stringify(b.answers ?? []).length < 400000, 'Bài làm quá dài.');
-    if (Array.isArray(b.answers)) await setH('ans:' + examId, att.id, b.answers.slice(0, att.layout.length));
+    if (Array.isArray(b.answers)) {
+      let list = b.answers.slice(0, att.layout.length);
+      if (att.locked?.length) { const was = await getH('ans:' + examId, att.id) || []; list = list.map((x, i) => att.locked.includes(i) ? was[i] ?? x : x); } // bài đã nộp lần trước không sửa được
+      await setH('ans:' + examId, att.id, list);
+    }
     return { serverNow: Date.now() };
   },
 
@@ -482,11 +495,15 @@ const student = {
     await redis('HINCRBY', 'away:' + exam.id, att.id, Math.min(ms, 6 * 3600000)); return {};
   },
 
+  // Ảnh màn hình chỉ được lưu khi giáo viên đang mở xem (snapwant), để không tốn dung lượng và băng thông Upstash
   async snapshot(b) {
+    const examId = String(b.examId || '');
+    if (!b.image) return { want: !!(await redis('GET', 'snapwant:' + examId)) };
     const att = await onlyAttempt(b);
     need(typeof b.image === 'string' && b.image.startsWith('data:image/jpeg;base64,') && b.image.length < 150000, 'Ảnh không hợp lệ.');
-    await redis('SET', 'snap:' + att.id, b.image, 'EX', 900);
-    return {};
+    if (!(await redis('GET', 'snapwant:' + examId))) return { want: false };
+    await redis('SET', 'snap:' + att.id, b.image, 'EX', 300);
+    return { want: true };
   },
 
   // Chạy thử trực tiếp: chạy mã của em với dữ liệu em nhập (không chấm, không tính điểm)
@@ -587,6 +604,7 @@ const student = {
   async submitProblem(b) {
     const { att, exam } = await getAttempt(b), pi = Number(b.pi);
     need(isCode(exam) && exam.problems[pi], 'Không có bài này.');
+    need(!att.locked?.includes(pi), 'Bài này em đã nộp ở lần thi trước, không làm lại được.');
     need(!(await getH('res:' + exam.id, att.id)), 'Em đã nộp bài rồi.');
     need(!att.deadline || Date.now() <= att.deadline + 30000, 'Đã hết giờ.');
     const ps = await getH('ps:' + exam.id, att.id) || {};
@@ -601,13 +619,14 @@ const student = {
   async gradeOne(b) {
     const { att, exam } = await getAttempt(b), pi = Number(b.pi);
     need(isCode(exam) && exam.problems[pi], 'Không có bài này.');
+    need(!att.locked?.includes(pi), 'Bài này em đã nộp ở lần thi trước, không làm lại được.');
     need(!(await getH('res:' + exam.id, att.id)), 'Em đã nộp bài rồi.');
     need(!att.deadline || Date.now() <= att.deadline + 30000, 'Đã hết giờ.');
     const a = cleanCode(exam, { [pi]: { lang: b.lang, code: String(b.code || '') } })[pi];
     need(a?.code.trim(), 'Em chưa viết chương trình cho bài này.');
     const ps = await getH('ps:' + exam.id, att.id) || {}, old = ps[pi];
     need(!old?.gat || Date.now() - old.gat > 5000, 'Em chờ vài giây rồi bấm lại.', 429);
-    ps[pi] = { ...(old || {}), ...a, at: Date.now(), gat: Date.now() };
+    ps[pi] = { ...(old && old.code === a.code && old.lang === a.lang ? old : {}), ...a, at: Date.now(), gat: Date.now() };
     await setH('ps:' + exam.id, att.id, ps);
     const p = exam.problems[pi];
     const g = await judged(async cfg => gradeProblem(cfg, { ...p, tests: await testsFor(exam, p) }, a.lang, a.code));
@@ -652,7 +671,7 @@ async function session(exam, att) {
   const ps = isCode(exam) ? await getH('ps:' + exam.id, att.id) || {} : {};
   return getH('ans:' + exam.id, att.id).then(answers => ({
     attemptId: att.id, key: att.key, examId: exam.id, title: exam.title, mode: exam.mode, maxViolations: maxVio(exam), tabKick: exam.tabKick === true && exam.mode !== 'practice', monitor: exam.monitor, allowPhone: exam.allowPhone !== false,
-    name: att.name, cls: att.cls, deadline: att.deadline, serverNow: Date.now(), answers: answers || [], submitted: Object.keys(ps).map(Number),
+    name: att.name, cls: att.cls, deadline: att.deadline, serverNow: Date.now(), answers: answers || [], submitted: Object.keys(ps).map(Number), locked: att.locked || [],
     ...(isCode(exam) ? { kind: 'code', problems: publicProblems(exam), questions: [], images: {} } : { images: exam.images, questions: publicQuestions(exam, att.layout) }) }));
 }
 
@@ -678,7 +697,7 @@ async function regradeCode(exam, att, res, rev, budget = 45000) {
   return out;
 }
 
-const clearExam = id => redis('DEL', 'runat:' + id, 'wait:' + id, 'att:' + id, 'res:' + id, 'ps:' + id, 'redo:' + id, 'ans:' + id, 'vio:' + id, 'away:' + id, 'rt:' + id, 'stu:' + id);
+const clearExam = id => redis('DEL', 'runat:' + id, 'wait:' + id, 'att:' + id, 'res:' + id, 'ps:' + id, 'redo:' + id, 'ans:' + id, 'vio:' + id, 'away:' + id, 'rt:' + id, 'carry:' + id, 'stu:' + id);
 
 // Tên tệp vào/ra của đề (ví dụ COIN.INP, COIN.OUT): giáo viên điền, hoặc tự nhận từ đề bài
 function fileNames(p) {
@@ -1054,9 +1073,10 @@ const admin = {
       original: res.original || { score: res.score, answers: res.answers }, edited: { at: Date.now(), note, manual } });
     return {};
   },
-  async snapshots({ ids }) {
+  async snapshots({ ids, id }) {
     const list = (ids || []).slice(0, 30).map(String), images = {};
-    const values = list.length ? await redis('MGET', ...list.map(i => 'snap:' + i)) : [];
+    const r = await pipe([...(id ? [['SET', 'snapwant:' + id, '1', 'EX', '150']] : []), ...(list.length ? [['MGET', ...list.map(i => 'snap:' + i)]] : [])]);
+    const values = list.length ? r[r.length - 1] : [];
     list.forEach((i, k) => images[i] = values[k]);
     return { images };
   },
@@ -1066,6 +1086,15 @@ const admin = {
   },
   async allowRetake({ id, attemptId }) {
     const att = await getH('att:' + id, attemptId); need(att, 'Không có bài.');
+    const exam = await getH('exams', id);
+    if (exam && isCode(exam)) { // giữ code của lần thi trước; bài đã "Nộp bài này" (đã chấm) thì khoá
+      const [res, ans, ps] = [await getH('res:' + id, attemptId), await getH('ans:' + id, attemptId), await getH('ps:' + id, attemptId)];
+      const answers = exam.problems.map((_, i) => { const f = res?.answers?.[i]?.code?.trim() ? res.answers[i] : ans?.[i]?.code?.trim() ? ans[i] : ps?.[i]; return f?.code ? { lang: f.lang, code: f.code } : null; });
+      const locked = Object.entries(ps || {}).filter(([i, x]) => x.g && exam.problems[i]).map(([i]) => +i);
+      for (const i of locked) answers[i] = { lang: ps[i].lang, code: ps[i].code };
+      await setH('carry:' + id, att.sKey, { answers, ps: ps || {}, locked });
+      await redis('HDEL', 'ps:' + id, attemptId);
+    }
     for (const p of ['att:', 'res:', 'ans:', 'vio:', 'away:']) await redis('HDEL', p + id, attemptId);
     await redis('HDEL', 'stu:' + id, att.sKey);
     await redis('HINCRBY', 'rt:' + id, att.sKey, 1); // đếm số lần giáo viên cho thi lại
@@ -1133,6 +1162,7 @@ export default async function handler(req, res) {
     res.status(200).json(out);
   } catch (e) {
     if (!e.code) console.error(e);
-    res.status(e.code || 500).json({ error: e.message });
+    const full = !e.code && /plan limit|max (daily|monthly|request|data)|quota|exceeded|upgrade/i.test(String(e.message));
+    res.status(full ? 503 : e.code || 500).json({ error: full ? 'Cơ sở dữ liệu Upstash đã hết hạn mức của gói miễn phí. Thầy/cô vào console.upstash.com, mở database, bấm Upgrade hoặc bật Auto Upgrade, hoặc xoá bớt dữ liệu cũ rồi thử lại.' : e.message });
   }
 }

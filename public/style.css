@@ -332,3 +332,5 @@ body:has(.codewrap){padding-bottom:70px}
 .rkbtn{font-size:14px;padding:5px 12px;margin-right:6px;white-space:nowrap;font-weight:600}
 
 .gst{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:#475569;margin:4px 0}.gst:empty{display:none}
+
+#edwrap.locked .CodeMirror{opacity:.75}#edwrap.locked::after{content:'🔒 Đã nộp';position:absolute;right:14px;top:8px;background:#0f172a;color:#fff;padding:2px 10px;border-radius:999px;font-size:12px;z-index:5}#edwrap{position:relative}

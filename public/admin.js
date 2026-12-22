@@ -423,7 +423,7 @@ async function results(id) {
       const doing = all.slice(page * 30, page * 30 + 30);
       $('#pgInfo').textContent = `Trang ${page + 1}/${pages} — ${all.length} em đang thi`;
       if (exam.monitor && !document.querySelector('.shots img.big')) {
-        const { images } = await call('snapshots', { ids: doing.map(r => r.id) });
+        const { images } = await call('snapshots', { id, ids: doing.map(r => r.id) });
         $('#shots').innerHTML = doing.map(r => `<figure>${/^data:image\/jpeg;base64,[\w+/=]+$/.test(images[r.id] || '') ? `<img src="${images[r.id]}">` : `<div class="opt">${r.phone ? '📱 Thi bằng điện thoại' : 'Chưa có hình'}<br>Rời màn hình: ${Number(r.violations)} lần</div>`}<figcaption>${esc(r.name)} — ${esc(r.cls)}</figcaption></figure>`).join('');
         $('#shots').querySelectorAll('img').forEach(i => i.onclick = () => i.classList.toggle('big'));
       }
