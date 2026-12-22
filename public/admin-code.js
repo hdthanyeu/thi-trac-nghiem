@@ -387,10 +387,10 @@ async function judgeSettings() {
 async function gradeLoop(id, all, say) {
   const rev = 'r' + Date.now();
   for (let guardN = 0; guardN < 300; guardN++) {
-    const r = await call('gradeCode', { id, all, rev });
+    let r; try { r = await call('gradeCode', { id, all, rev }); } catch (e) { say('Máy chấm phản hồi chậm (' + e.message + '). Tự thử lại…'); await new Promise(ok => setTimeout(ok, 6000)); continue; }
     say(r.failed ? `Máy chấm đang bận (${r.err}). Tự chấm lại… còn ${r.left} bài` : `Đang chấm… còn ${r.left} bài`);
     if (!r.left) break;
-    if (r.failed && !r.done) await new Promise(ok => setTimeout(ok, 6000));
+    if (r.failed && !r.done && !r.progress) await new Promise(ok => setTimeout(ok, 6000));
   }
 }
 

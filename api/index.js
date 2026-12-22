@@ -115,7 +115,7 @@ async function finish(exam, att, answers, reason, now = false) {
     for (const [i, x] of Object.entries(ps)) if (x.g && exam.problems[i] && x.v === pver(exam.problems[i]) && clean[i] && clean[i].code === x.code && clean[i].lang === x.lang) pre[i] = x.g;
     // Chấm ngầm: nộp xong là thu bài ngay, bài được chấm sau khi học sinh đã rời trang
     let g = null;
-    if (now) { try { g = await gradeCode(exam, clean, pre); } catch { /* máy chấm bận: để "chờ chấm", hệ thống tự chấm lại */ } }
+    if (now) { try { g = await withTimeout(gradeCode(exam, clean, pre), 25000); } catch { /* máy chấm bận: để "chờ chấm", hệ thống tự chấm lại */ } }
     res = g ? { ...g, answers: clean, ...who } : { score: 0, raw: 0, max: codeMax(exam), pending: true, answers: clean, pre, ...who };
   } else res = { ...grade(exam, att.layout, final), answers: final, ...who };
   await redis('HSETNX', k, att.id, JSON.stringify(res));
@@ -158,6 +158,7 @@ const cleanCode = (e, answers) => e.problems.map((p, i) => {
   if (!a || typeof a.code !== 'string') return null;
   return { lang: p.langs.includes(a.lang) ? a.lang : p.langs[0], code: a.code.slice(0, 60000) };
 });
+const withTimeout = (p, ms, msg) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Fail(msg || 'Hết thời gian của lượt chấm này, hệ thống sẽ chấm tiếp.', 504)), ms); })]).finally(() => clearTimeout(t)); };
 async function gradeCode(exam, answers, pre = {}) {
   const parts = await Promise.all(exam.problems.map(async (p, i) => pre[i] ? pre[i] : judged(async cfg => gradeProblem(cfg, { ...p, tests: await testsFor(exam, p) }, answers[i]?.lang, answers[i]?.code))));
   let raw = 0, max = 0;
@@ -656,15 +657,23 @@ async function session(exam, att) {
 }
 
 // Chấm lại một bài đã nộp (bài chờ chấm hoặc giáo viên đổi bộ test)
-async function regradeCode(exam, att, res, rev) {
-  let g;
-  try { g = await gradeCode(exam, res.answers || cleanCode(exam, []), rev ? {} : res.pre || {}); }
-  catch (e) { // máy chấm lỗi: giữ "chờ chấm", ghi lý do để giáo viên thấy và hệ thống thử lại sau
-    const bad = { ...res, gradeErr: String(e.message || e).slice(0, 160), tries: (res.tries || 0) + 1 };
-    await setH('res:' + exam.id, att.id, bad); return { ...bad, failed: true };
+// Chấm từng bài một và lưu tiến độ (res.pre) sau mỗi bài; mỗi lượt gọi chỉ chạy tối đa ~45 giây để không bị Vercel ngắt (504),
+// lượt sau chấm tiếp các bài còn lại.
+async function regradeCode(exam, att, res, rev, budget = 45000) {
+  const t0 = Date.now(), answers = res.answers || cleanCode(exam, []);
+  const keep = !rev || res.prerev === rev, pre = { ...(keep ? res.pre || {} : {}) };
+  const todo = exam.problems.map((_, i) => i).filter(i => !pre[i]);
+  const rs = await Promise.all(todo.map(i => withTimeout(judged(async cfg => gradeProblem(cfg, { ...exam.problems[i], tests: await testsFor(exam, exam.problems[i]) }, answers[i]?.lang, answers[i]?.code)), Math.max(5000, budget - (Date.now() - t0)))
+    .then(g => ({ i, g }), e => ({ i, e }))));
+  let err;
+  for (const r of rs) if (r.g) pre[r.i] = r.g; else err ||= r.e;
+  if (err) { // còn bài chưa chấm được: lưu phần đã chấm xong, ghi lý do và để hệ thống chấm tiếp
+    const bad = { ...res, pre, ...(rev && { prerev: rev }), gradeErr: String(err.message || err).slice(0, 160), tries: (res.tries || 0) + 1 };
+    await setH('res:' + exam.id, att.id, bad); return { ...bad, failed: true, progress: todo.length - rs.filter(r => !r.g).length };
   }
+  const g = await gradeCode(exam, answers, pre);
   const out = { ...res, ...g, pending: false, ...(rev && { rev }) };
-  delete out.pending; delete out.gradeErr; delete out.tries;
+  delete out.pending; delete out.gradeErr; delete out.tries; delete out.prerev;
   await setH('res:' + exam.id, att.id, out);
   return out;
 }
@@ -879,10 +888,10 @@ const admin = {
     const [att, res] = [await allH('att:' + id), await allH('res:' + id)];
     for (const a of Object.values(att)) if (!res[a.id] && expired(a)) res[a.id] = await finish(exam, a);
     const todo = Object.values(att).filter(a => res[a.id] && (res[a.id].pending || (all && res[a.id].rev !== rev))).sort((a, b) => (res[a.id].tries || 0) - (res[b.id].tries || 0));
-    const batch = todo.slice(0, 3);
+    const batch = todo.slice(0, 1); // mỗi lượt một bài nộp (chấm các bài của em đó song song) để không quá 60 giây
     const outs = await Promise.all(batch.map(a => regradeCode(exam, a, res[a.id], rev)));
     const bad = outs.filter(o => o.failed);
-    return { left: todo.length - batch.length + bad.length, done: batch.length - bad.length, failed: bad.length, err: bad[0]?.gradeErr || '' };
+    return { left: todo.length - batch.length + bad.length, done: batch.length - bad.length, failed: bad.length, progress: bad.reduce((x, o) => x + (o.progress || 0), 0), err: bad[0]?.gradeErr || '' };
   },
 
   async saveClass({ cls, students }) {

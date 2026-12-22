@@ -452,11 +452,11 @@ async function results(id) {
     if (autoOn || exam.kind !== 'code') return; autoOn = true;
     try {
       for (let n = 0; n < 400 && document.body.contains($('#gradeMsg')); n++) {
-        const r = await call('gradeCode', { id });
+        let r; try { r = await call('gradeCode', { id }); } catch (e) { if ($('#gradeMsg')) $('#gradeMsg').textContent = 'Máy chấm phản hồi chậm (' + e.message + '). Tự thử lại…'; await new Promise(ok => setTimeout(ok, 8000)); continue; }
         $('#gradeMsg').textContent = r.left ? (r.failed ? `Máy chấm đang bận (${r.err}). Tự chấm lại… còn ${r.left} bài` : `Đang tự chấm… còn ${r.left} bài`) : 'Đã chấm xong.';
         await refresh().catch(() => {});
         if (!r.left) break;
-        if (r.failed && !r.done) await new Promise(ok => setTimeout(ok, 8000));
+        if (r.failed && !r.done && !r.progress) await new Promise(ok => setTimeout(ok, 8000));
       }
     } catch (e) { if ($('#gradeMsg')) $('#gradeMsg').textContent = 'Tự chấm tạm dừng: ' + e.message; } finally { autoOn = false; }
   }
