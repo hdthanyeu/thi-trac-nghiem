@@ -978,10 +978,14 @@ const admin = {
     // Thu bài đã hết giờ của học sinh đã tắt trang
     for (const a of Object.values(att))
       if (!res[a.id] && expired(a)) res[a.id] = await finish(exam, a);
+    const pss = isCode(exam) ? await allH('ps:' + id) : {};
+    // Điểm từng bài: lấy từ kết quả chấm cuối; chưa nộp thì lấy từ các bài đã "Nộp bài này"
+    const pscores = a => { if (!isCode(exam)) return undefined; const r = res[a.id]; return exam.problems.map((p, i) => { const d = r?.detail?.[i] ?? (r ? null : pss[a.id]?.[i]?.g && pss[a.id][i].v === pver(p) ? pss[a.id][i].g : null); return d && d.weight ? +((p.points || 1) * d.earned / d.weight).toFixed(2) : null; }); };
     const queue = Object.entries(await allH('wait:' + id)).filter(([k, w]) => Date.now() - w.at < 40000 && !Object.values(att).some(a => a.sKey === k)).map(([, w]) => ({ name: w.name, cls: w.cls }));
     return { waiting: waiting(exam), opensAt: exam.opensAt || 0, queue, rows: Object.values(att).map(a => ({ reason: res[a.id]?.reason || '', phone: !!a.phone, id: a.id, name: a.name, cls: a.cls, code: a.code, device: a.device.slice(0, 8),
       pending: !!res[a.id]?.pending, gradeErr: res[a.id]?.gradeErr || '', ok: res[a.id]?.detail?.reduce((x, d) => x + d.passed, 0) ?? null, bad: res[a.id]?.detail?.reduce((x, d) => x + d.total - d.passed, 0) ?? null, gradedAt: res[a.id]?.gradedAt || 0, startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, edited: !!res[a.id]?.edited, violations: vio[a.id] || 0,
-      answered: (ans[a.id] || res[a.id]?.answers || []).filter(x => x !== null && x !== '').length, total: a.layout.length })) };
+      pscores: pscores(a), answered: (ans[a.id] || res[a.id]?.answers || []).filter(x => x !== null && x !== '').length, total: a.layout.length })),
+      probs: isCode(exam) ? exam.problems.map(p => ({ title: p.title, max: p.points || 1 })) : undefined };
   },
   async submissions({ id }) {
     const exam = await getH('exams', id); need(isCode(exam), 'Không phải đề lập trình.');
