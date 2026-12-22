@@ -474,6 +474,13 @@ const student = {
     return { violations, max, result: await resultFor(exam, att, await finish(exam, att, b.answers, 'violation', true)) };
   },
 
+  // Thời gian học sinh rời màn hình thi (máy học sinh báo khi quay lại)
+  async away(b) {
+    const { att, exam } = await getAttempt(b); const ms = Math.round(Number(b.ms));
+    if (!(ms >= 1000) || exam.mode === 'practice' || await getH('res:' + exam.id, att.id)) return {};
+    await redis('HINCRBY', 'away:' + exam.id, att.id, Math.min(ms, 6 * 3600000)); return {};
+  },
+
   async snapshot(b) {
     const att = await onlyAttempt(b);
     need(typeof b.image === 'string' && b.image.startsWith('data:image/jpeg;base64,') && b.image.length < 150000, 'Ảnh không hợp lệ.');
@@ -662,7 +669,7 @@ async function regradeCode(exam, att, res, rev) {
   return out;
 }
 
-const clearExam = id => redis('DEL', 'runat:' + id, 'wait:' + id, 'att:' + id, 'res:' + id, 'ps:' + id, 'redo:' + id, 'ans:' + id, 'vio:' + id, 'stu:' + id);
+const clearExam = id => redis('DEL', 'runat:' + id, 'wait:' + id, 'att:' + id, 'res:' + id, 'ps:' + id, 'redo:' + id, 'ans:' + id, 'vio:' + id, 'away:' + id, 'rt:' + id, 'stu:' + id);
 
 // Tên tệp vào/ra của đề (ví dụ COIN.INP, COIN.OUT): giáo viên điền, hoặc tự nhận từ đề bài
 function fileNames(p) {
@@ -973,7 +980,7 @@ const admin = {
   async deleteExam({ id }) { const ex = await getH('exams', id); await redis('HDEL', 'exams', id); await redis('DEL', 'code:' + id, ...(await Promise.all((ex?.problems || []).filter(p => p.tk).map(p => tstKeys(p.tk)))).flat()); await clearExam(id); return {}; },
   async clearResults({ id }) { await clearExam(id); return {}; },
   async results({ id }) {
-    const [att, res, ans, vio] = [await allH('att:' + id), await allH('res:' + id), await allH('ans:' + id), await allH('vio:' + id)];
+    const [att, res, ans, vio, away, rt] = [await allH('att:' + id), await allH('res:' + id), await allH('ans:' + id), await allH('vio:' + id), await allH('away:' + id), await allH('rt:' + id)];
     const exam = await getH('exams', id);
     // Thu bài đã hết giờ của học sinh đã tắt trang
     for (const a of Object.values(att))
@@ -986,7 +993,7 @@ const admin = {
     const queue = Object.entries(await allH('wait:' + id)).filter(([k, w]) => Date.now() - w.at < 40000 && !Object.values(att).some(a => a.sKey === k)).map(([, w]) => ({ name: w.name, cls: w.cls }));
     return { waiting: waiting(exam), opensAt: exam.opensAt || 0, queue, rows: Object.values(att).map(a => ({ reason: res[a.id]?.reason || '', phone: !!a.phone, id: a.id, name: a.name, cls: a.cls, code: a.code, device: a.device.slice(0, 8),
       pending: !!res[a.id]?.pending, gradeErr: res[a.id]?.gradeErr || '', ok: res[a.id]?.detail?.reduce((x, d) => x + d.passed, 0) ?? provT(a)?.ok ?? null, bad: res[a.id]?.detail?.reduce((x, d) => x + d.total - d.passed, 0) ?? provT(a)?.bad ?? null, gradedAt: res[a.id]?.gradedAt || 0, startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, edited: !!res[a.id]?.edited, violations: vio[a.id] || 0,
-      pscores: pscores(a), provScore: res[a.id]?.score == null || res[a.id]?.pending ? provScore(pscores(a)) : null, answered: (ans[a.id] || res[a.id]?.answers || []).filter(x => x !== null && x !== '').length, total: a.layout.length })),
+      awayMs: Number(away[a.id]) || 0, retakes: Number(rt[a.sKey]) || 0, pscores: pscores(a), provScore: res[a.id]?.score == null || res[a.id]?.pending ? provScore(pscores(a)) : null, answered: (ans[a.id] || res[a.id]?.answers || []).filter(x => x !== null && x !== '').length, total: a.layout.length })),
       probs: isCode(exam) ? exam.problems.map(p => ({ title: p.title, max: p.points || 1 })) : undefined };
   },
   async submissions({ id }) {
@@ -1050,8 +1057,9 @@ const admin = {
   },
   async allowRetake({ id, attemptId }) {
     const att = await getH('att:' + id, attemptId); need(att, 'Không có bài.');
-    for (const p of ['att:', 'res:', 'ans:', 'vio:']) await redis('HDEL', p + id, attemptId);
+    for (const p of ['att:', 'res:', 'ans:', 'vio:', 'away:']) await redis('HDEL', p + id, attemptId);
     await redis('HDEL', 'stu:' + id, att.sKey);
+    await redis('HINCRBY', 'rt:' + id, att.sKey, 1); // đếm số lần giáo viên cho thi lại
     return {};
   },
   async me(_, ctx) { return { admin: ctx.who.admin, name: ctx.who.name, classes: ctx.who.classes || [] }; },

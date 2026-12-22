@@ -428,6 +428,13 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   assert.equal(stk.tabKick, true);
   const e1 = await call('event', { ...idk, answers: [] }); assert.ok(!e1.result && e1.violations === 1, 'rời màn hình thường chưa thu bài');
   const e2 = await call('event', { ...idk, answers: [], tab: true }); assert.ok(e2.result, 'chuyển tab thì thu bài ngay');
+  // Đếm thời gian rời màn hình và số lần cho thi lại
+  const stk2 = await call('start', { examId: mkt.id, name: 'Võ Thị Em', cls: '11B', device: 'device-tab2' }), idk2 = { examId: mkt.id, attemptId: stk2.attemptId, key: stk2.key };
+  assert.equal((await call('away', { ...idk2, ms: 7000 })).code, 200); await call('away', { ...idk2, ms: 3000 }); await call('away', { ...idk2, ms: 200 });
+  let rk = (await call('results', { token: T, id: mkt.id })).rows.find(r => r.id === stk2.attemptId); assert.equal(rk.awayMs, 10000, 'cộng dồn thời gian rời'); assert.equal(rk.retakes, 0);
+  await call('allowRetake', { token: T, id: mkt.id, attemptId: stk2.attemptId });
+  const stk3 = await call('start', { examId: mkt.id, name: 'Võ Thị Em', cls: '11B', device: 'device-tab2' });
+  rk = (await call('results', { token: T, id: mkt.id })).rows.find(r => r.id === stk3.attemptId); assert.equal(rk.retakes, 1, 'đếm lần thi lại'); assert.equal(rk.awayMs, 0);
   await call('deleteExam', { token: T, id: mkt.id }).catch(() => {});
   await call('deleteExam', { token: T, id: mkq.id }).catch(() => {});
   // Xem lại bài, xem code của bạn, nộp lại sau khi hết giờ

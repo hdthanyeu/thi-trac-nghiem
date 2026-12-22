@@ -362,8 +362,13 @@ async function violation(tab) {
     w.textContent = msg + ' (Bấm để đóng)'; w.onclick = () => w.remove();
   } catch {}
 }
-document.addEventListener('visibilitychange', () => document.hidden && violation(true));
-window.addEventListener('blur', violation);
+// Đếm thời gian rời màn hình: bắt đầu khi mất focus/ẩn tab, báo về máy chủ khi quay lại
+let awayAt = 0;
+const awayStart = () => { if (!awayAt && S?.mode === 'exam' && Date.now() - dlgAt >= 1200) awayAt = Date.now(); };
+const awayEnd = () => { if (!awayAt) return; const ms = Date.now() - awayAt; awayAt = 0; if (S?.mode === 'exam' && ms >= 1000 && !submitting && $('#timer')) api('away', { ...ids(), ms }).catch(() => {}); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) { awayStart(); violation(true); } else awayEnd(); });
+window.addEventListener('blur', () => { awayStart(); violation(); });
+window.addEventListener('focus', awayEnd);
 document.addEventListener('fullscreenchange', () => !document.fullscreenElement && stream && violation());
 ['copy', 'contextmenu'].forEach(t => document.addEventListener(t, e => S?.mode === 'exam' && !e.target.closest?.('.CodeMirror, .src') && e.preventDefault()));
 
