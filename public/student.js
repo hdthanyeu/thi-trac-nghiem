@@ -346,7 +346,11 @@ function startShots() {
   setTimeout(() => { shoot(); clearInterval(shooter); shooter = setInterval(shoot, 45000); }, 2000 + Math.random() * 8000);
 }
 
+// Hộp thoại alert/confirm của chính trang làm trình duyệt báo mất focus: không tính là rời màn hình
+let dlgAt = 0;
+['alert', 'confirm', 'prompt'].forEach(k => { const f = window[k].bind(window); window[k] = (...a) => { dlgAt = Date.now() + 1e9; try { return f(...a); } finally { dlgAt = Date.now(); } }; });
 async function violation(tab) {
+  if (Date.now() - dlgAt < 1200) return;
   if (!S || S.mode !== 'exam' || submitting || Date.now() - lastWarn < 1500 || !$('#timer')) return;
   lastWarn = Date.now();
   try {
@@ -359,14 +363,8 @@ async function violation(tab) {
   } catch {}
 }
 document.addEventListener('visibilitychange', () => document.hidden && violation(true));
-let outFocus = false;
-window.addEventListener('blur', () => { outFocus = true; violation(); });
-window.addEventListener('focus', () => { outFocus = false; });
+window.addEventListener('blur', violation);
 document.addEventListener('fullscreenchange', () => !document.fullscreenElement && stream && violation());
-// Đang toàn màn hình mà con trỏ rời khỏi trang (vào thanh "đang chia sẻ màn hình", nút Hide, hoặc màn hình khác) cũng tính là rời màn hình thi
-document.documentElement.addEventListener('mouseleave', e => { if (document.fullscreenElement && stream && S?.mode === 'exam' && (e.relatedTarget == null)) violation(); });
-// Phòng khi trình duyệt không báo blur: kiểm tra trang còn được focus không
-setInterval(() => { if (stream && S?.mode === 'exam' && $('#timer') && !document.hasFocus() && !outFocus) { outFocus = true; violation(); } }, 2000);
 ['copy', 'contextmenu'].forEach(t => document.addEventListener(t, e => S?.mode === 'exam' && !e.target.closest?.('.CodeMirror, .src') && e.preventDefault()));
 
 async function submit() {
