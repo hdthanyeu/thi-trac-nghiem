@@ -399,7 +399,7 @@ async function results(id) {
       const q = $('#queue');
       q.innerHTML = got.waiting ? `<p><b>⏳ Phòng chờ: ${got.queue.length} em</b> ${got.opensAt ? '· tự bắt đầu lúc ' + when(got.opensAt) : ''} <button class="red" id="go">▶ Bắt đầu thi ngay</button></p><p class="muted">${got.queue.map(w => esc(`${w.name} (${w.cls})`)).join(', ')}</p>` : '';
       if (got.waiting) $('#go').onclick = guard(async () => { if (confirm(`Cho ${got.queue.length} em đang chờ bắt đầu ngay?`)) { await call('startNow', { id }); await refresh(); } });
-      clearInterval(poll); poll = setInterval(() => refresh().catch(() => {}), got.waiting ? 10000 : 30000);
+      clearInterval(poll); poll = setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, got.waiting ? 10000 : 45000); // không tải khi tab bị ẩn
       rows = got.rows.sort((a, b) => a.cls.localeCompare(b.cls) || a.name.localeCompare(b.name, 'vi')); window.__probs = got.probs; window.__rowIds = rows.filter(r => r.submittedAt).map(r => r.id);
       // Danh sách lớp có bài đã nộp, giữ nguyên lớp đang chọn
       const picked = $('#pdfCls').value;

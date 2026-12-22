@@ -38,11 +38,11 @@ const canExam = (who, e) => who.admin || (!!e && (e.classes || []).length > 0 &&
 // Nhớ tạm trong máy chủ để hàng trăm học sinh không phải đọc lại đề (đề có ảnh rất nặng)
 const cache = new Map();
 const hall = k => cached('hall:' + k, () => allH(k)); // danh sách dùng chung (đề, lớp, bài giảng): đọc Redis một lần rồi nhớ 15 giây, xoá khi giáo viên lưu
-async function cached(key, load) {
+async function cached(key, load, ttl = 15000) {
   const hit = cache.get(key);
   if (hit && Date.now() < hit.until) return hit.value;
   const value = load();
-  cache.set(key, { value, until: Date.now() + 15000 });
+  cache.set(key, { value, until: Date.now() + ttl });
   value.catch(() => cache.delete(key));
   return value;
 }
@@ -149,7 +149,7 @@ const unpackT = raw => !raw ? [] : raw.startsWith('gz:') ? JSON.parse(gunzipSync
 const readT = async tk => { const raw = await redis('GET', 'tst:' + tk); if (!raw?.startsWith('gzn:')) return unpackT(raw); const n = Number(raw.slice(4)); const gs = []; for (let i = 0; i < n; i += 3) gs.push(redis('MGET', ...Array.from({ length: Math.min(3, n - i) }, (_, k) => 'tst:' + tk + ':' + (i + k)))); return unpackT('gz:' + (await Promise.all(gs)).map(g => g.join('')).join('')); };
 const tstKeys = async tk => { const raw = await redis('GET', 'tst:' + tk); return ['tst:' + tk, ...(raw?.startsWith('gzn:') ? Array.from({ length: Number(raw.slice(4)) }, (_, i) => 'tst:' + tk + ':' + i) : [])]; };
 const pver = p => [p.tk, p.timeLimit, p.memLimit, p.cmp, p.points].join('|');
-const testsFor = (exam, p) => cached('ct:' + (p.tk || exam.id + ':' + p.id), async () => p.tk ? readT(p.tk) : (JSON.parse(await redis('GET', 'code:' + exam.id) || '{}')[p.id] || []));
+const testsFor = (exam, p) => cached('ct:' + (p.tk || exam.id + ':' + p.id), async () => p.tk ? readT(p.tk) : (JSON.parse(await redis('GET', 'code:' + exam.id) || '{}')[p.id] || []), p.tk ? 600000 : 15000); // bộ test lớn: nhớ 10 phút để khỏi tải lại từ Upstash mỗi lần chấm
 const metaOf = list => list.map(t => [String(t.in).split('\n').filter(Boolean).length, String(t.out).split('\n').filter(Boolean).length, t.w ?? 1]);
 const cleanTests = (list, num) => (Array.isArray(list) ? list : []).slice(0, 100).map(t => ({ in: String(t.in ?? '').replace(/\r/g, ''), out: String(t.out ?? '').replace(/\r/g, ''), w: num(t.w, 1, 0, 100) || 1 }));
 const codeLayout = e => e.problems.map((_, i) => ({ qi: i, order: [] }));
@@ -452,7 +452,7 @@ const student = {
   async docPage(b) {
     const { exam } = await getAttempt(b), p = exam.problems?.[b.pi];
     need(p?.docKey && Number.isInteger(b.n) && b.n >= 0 && b.n < p.pages, 'Không có trang này.', 404);
-    const data = await redis('GET', 'docp:' + p.docKey + ':' + b.n);
+    const data = await cached('dp:' + p.docKey + ':' + b.n, () => redis('GET', 'docp:' + p.docKey + ':' + b.n), 900000); // ảnh trang đề rất nặng: nhớ 15 phút
     need(data, 'Trang đề bị mất, báo thầy/cô.', 404);
     return { data };
   },
@@ -1008,12 +1008,13 @@ const admin = {
   async deleteExam({ id }) { const ex = await getH('exams', id); await redis('HDEL', 'exams', id); await redis('DEL', 'code:' + id, ...(await Promise.all((ex?.problems || []).filter(p => p.tk).map(p => tstKeys(p.tk)))).flat()); await clearExam(id); return {}; },
   async clearResults({ id }) { await clearExam(id); return {}; },
   async results({ id }) {
-    const [att, res, ans, vio, away, rt] = [await allH('att:' + id), await allH('res:' + id), await allH('ans:' + id), await allH('vio:' + id), await allH('away:' + id), await allH('rt:' + id)];
+    // Các bảng này rất nặng khi lớp đông (có cả code học sinh): nhớ 20 giây để nhiều lần làm mới không tải lại từ Upstash
+    const [att, res, ans, vio, away, rt, pssAll] = await cached('rd:' + id, async () => [await allH('att:' + id), await allH('res:' + id), await allH('ans:' + id), await allH('vio:' + id), await allH('away:' + id), await allH('rt:' + id), await getH('exams', id).then(e => e && isCode(e) ? allH('ps:' + id) : {})], process.env.MEMORY_DB === '1' ? 0 : 20000);
     const exam = await getH('exams', id);
     // Thu bài đã hết giờ của học sinh đã tắt trang
     for (const a of Object.values(att))
       if (!res[a.id] && expired(a)) res[a.id] = await finish(exam, a);
-    const pss = isCode(exam) ? await allH('ps:' + id) : {};
+    const pss = pssAll;
     const provT = a => { if (!isCode(exam)) return null; const g = exam.problems.map((p, i) => pss[a.id]?.[i]?.g && pss[a.id][i].v === pver(p) ? pss[a.id][i].g : null).filter(Boolean); return g.length ? { ok: g.reduce((x, d) => x + d.passed, 0), bad: g.reduce((x, d) => x + d.total - d.passed, 0) } : null; };
     const provScore = ps => { const v = (ps || []).filter(x => x != null); if (!v.length) return null; const raw = v.reduce((x, y) => x + y, 0); return exam.scoring === 'sum' ? +raw.toFixed(2) : +(raw / codeMax(exam) * 10).toFixed(2); };
     // Điểm từng bài: lấy từ kết quả chấm cuối; chưa nộp thì lấy từ các bài đã "Nộp bài này"
@@ -1158,7 +1159,7 @@ export default async function handler(req, res) {
     }
     const out = await fn(body, ctx);
     // Giáo viên vừa thay đổi dữ liệu thì bỏ bản nhớ tạm
-    if (Object.hasOwn(admin, action) && /^(save|delete|toggle|startNow)/.test(action)) cache.clear();
+    if (Object.hasOwn(admin, action) && /^(save|delete|toggle|startNow|forceSubmit|allowRetake|editResult|clearResults|gradeCode)/.test(action)) cache.clear();
     res.status(200).json(out);
   } catch (e) {
     if (!e.code) console.error(e);
