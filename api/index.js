@@ -1129,8 +1129,38 @@ const admin = {
     await setH('teachers', u, { name: String(name || '').trim().slice(0, 60), classes: cl, active: active !== false, pw: pw ? hashPw(pw) : old.pw });
     return {};
   },
-  async deleteTeacher({ user }) { await redis('HDEL', 'teachers', userKey(user)); return {}; }
+  async deleteTeacher({ user }) { await redis('HDEL', 'teachers', userKey(user)); return {}; },
+
+  // Sao lưu / khôi phục (chỉ quản trị): đề, lớp, bài giảng, bộ test, trang đề. Không gồm kết quả thi và khoá máy chấm.
+  async backupPlan() {
+    const hashes = {}, keys = new Set();
+    for (const h of BK_HASHES) hashes[h] = await allH(h);
+    for (const e of Object.values(hashes.exams)) {
+      let old = false;
+      for (const p of e.problems || []) {
+        if (p.tk) (await tstKeys(p.tk)).forEach(k => keys.add(k)); else old = true;
+        if (p.docKey) for (let n = 0; n < (p.pages || 0); n++) keys.add('docp:' + p.docKey + ':' + n);
+      }
+      if (old && isCode(e)) keys.add('code:' + e.id);
+    }
+    for (const id of Object.keys(hashes.lessons)) keys.add('lesson:' + id);
+    const fields = BK_HASHES.flatMap(h => Object.keys(hashes[h]).map(f => ({ h, f })));
+    if (await getH('settings', 'compsplit') != null) fields.push({ h: 'settings', f: 'compsplit' });
+    return { fields, keys: [...keys] };
+  },
+  async backupGet({ h, f, k }) {
+    if (k != null) { need(BK_KEY.test(String(k)), 'Khoá không hợp lệ.'); return { v: await redis('GET', String(k)) }; }
+    need(bkField(h, f), 'Mục không hợp lệ.'); return { v: await redis('HGET', h, String(f)) };
+  },
+  async backupPut({ h, f, k, v }) {
+    need(typeof v === 'string' && v.length < 4200000, 'Dữ liệu không hợp lệ hoặc quá lớn.');
+    if (k != null) { need(BK_KEY.test(String(k)), 'Khoá không hợp lệ.'); await redis('SET', String(k), v); return {}; }
+    need(bkField(h, f), 'Mục không hợp lệ.'); try { JSON.parse(v); } catch { throw new Fail('Dữ liệu bị hỏng.'); }
+    await redis('HSET', h, String(f), v); return {};
+  }
 };
+const BK_HASHES = ['exams', 'classes', 'csubj', 'lessons', 'comp', 'teachers'], BK_KEY = /^(tst|docp|lesson|code):[\w:-]{1,80}$/;
+const bkField = (h, f) => (BK_HASHES.includes(h) || (h === 'settings' && f === 'compsplit')) && typeof f === 'string' && f.length > 0 && f.length < 200;
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -1159,7 +1189,7 @@ export default async function handler(req, res) {
     }
     const out = await fn(body, ctx);
     // Giáo viên vừa thay đổi dữ liệu thì bỏ bản nhớ tạm
-    if (Object.hasOwn(admin, action) && /^(save|delete|toggle|startNow|forceSubmit|allowRetake|editResult|clearResults|gradeCode)/.test(action)) cache.clear();
+    if (Object.hasOwn(admin, action) && /^(save|delete|toggle|startNow|forceSubmit|allowRetake|editResult|clearResults|gradeCode|backupPut)/.test(action)) cache.clear();
     res.status(200).json(out);
   } catch (e) {
     if (!e.code) console.error(e);

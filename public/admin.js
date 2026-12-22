@@ -21,9 +21,9 @@ async function load() {
   clearInterval(poll);
   $('#print')?.remove();
   data = await call('overview');
-  $('#nav').innerHTML = '<button class="alt" id="n1">Đề thi</button><button class="alt" id="n2">Lớp học</button><button class="alt" id="n9">📈 Năng lực số</button>' + (data.admin ? '<button class="alt" id="n4">Tài liệu ôn tập</button><button class="alt" id="n5">Lượt truy cập</button><button class="alt" id="n6">⚡ Tốc độ</button><button class="alt" id="n7">👥 Giáo viên</button>' : '') + `<button class="alt" id="n8">🔑 Đổi mật khẩu</button><button class="alt" id="n3">Thoát (${esc(data.name || '')})</button>`;
+  $('#nav').innerHTML = '<button class="alt" id="n1">Đề thi</button><button class="alt" id="n2">Lớp học</button><button class="alt" id="n9">📈 Năng lực số</button>' + (data.admin ? '<button class="alt" id="n4">Tài liệu ôn tập</button><button class="alt" id="n5">Lượt truy cập</button><button class="alt" id="n6">⚡ Tốc độ</button><button class="alt" id="n7">👥 Giáo viên</button><button class="alt" id="n10">💾 Sao lưu</button>' : '') + `<button class="alt" id="n8">🔑 Đổi mật khẩu</button><button class="alt" id="n3">Thoát (${esc(data.name || '')})</button>`;
   $('#n8').onclick = guard(changePw);
-  if (data.admin) { $('#n4').onclick = guard(lessons); $('#n5').onclick = guard(visits); $('#n7').onclick = guard(teachers); }
+  if (data.admin) { $('#n4').onclick = guard(lessons); $('#n5').onclick = guard(visits); $('#n7').onclick = guard(teachers); $('#n10').onclick = guard(backupPage); }
   if (data.admin) $('#n6').onclick = guard(async () => {
     const ms = async f => { const t = performance.now(); await f(); return Math.round(performance.now() - t); };
     const file = await ms(() => fetch('/logo.svg?' + Date.now(), { cache: 'no-store' }));
@@ -812,4 +812,45 @@ async function teachers() {
   app.querySelectorAll('[data-save]').forEach(b => b.onclick = guard(async () => { await call('saveTeacher', one(+b.dataset.save)); alert('Đã lưu.'); await teachers(); }));
   app.querySelectorAll('[data-lock]').forEach(b => b.onclick = guard(async () => { const o = one(+b.dataset.lock); o.active = !o.active; await call('saveTeacher', o); await teachers(); }));
   app.querySelectorAll('[data-rm]').forEach(b => b.onclick = guard(async () => { if (confirm('Xoá tài khoản ' + b.dataset.rm + '?')) { await call('deleteTeacher', { user: b.dataset.rm }); await teachers(); } }));
+}
+
+// Sao lưu / khôi phục dữ liệu (đề, lớp, bài giảng, bộ test) để chuyển sang bản web mới hoặc phòng khi mất dữ liệu
+async function backupPage() {
+  clearInterval(poll);
+  app.innerHTML = `<div class="card"><h2>💾 Sao lưu và khôi phục</h2>
+    <p class="muted">Tệp sao lưu gồm: đề thi (kể cả đề lập trình, bộ test, trang đề), lớp và danh sách học sinh, bài giảng ôn tập, môn học của lớp. <b>Không gồm</b> kết quả thi đã nộp (hãy xuất Excel) và khoá máy chấm (nhập lại sau).</p>
+    <label style="display:inline"><input type="checkbox" id="bkT"> Kèm tài khoản giáo viên (mật khẩu đã mã hoá)</label>
+    <p><button id="bkGo">⬇ Tải tệp sao lưu về máy</button></p>
+    <p class="muted"><b>Giữ tệp này cẩn thận</b>, đừng gửi cho người khác: trong đó có danh sách học sinh và đề thi.</p><div id="bkMsg" class="muted"></div></div>
+  <div class="card"><h3>Khôi phục từ tệp</h3><p class="muted">Dùng trên bản web mới (hoặc sau khi dữ liệu bị mất). Mục nào trùng mã sẽ bị ghi đè; mục khác được giữ nguyên.</p>
+    <input type="file" id="bkFile" accept=".json,application/json"> <button id="bkRestore" class="red">⬆ Khôi phục</button><div id="bkMsg2" class="muted"></div></div>`;
+  const pool = async (list, n, fn, say) => { let i = 0, done = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < list.length) { const x = list[i++]; await fn(x); say(++done, list.length); } })); };
+  const retry = async f => { for (let k = 0; ; k++) { try { return await f(); } catch (e) { if (k >= 2 || e.status === 401) throw e; await new Promise(r => setTimeout(r, 800 * (k + 1))); } } };
+  $('#bkGo').onclick = guard(async () => {
+    const msg = $('#bkMsg'); $('#bkGo').disabled = true;
+    try {
+      const plan = await call('backupPlan'), withT = $('#bkT').checked;
+      const fields = plan.fields.filter(x => withT || x.h !== 'teachers'), items = [];
+      const all = [...fields.map(x => ({ ...x })), ...plan.keys.map(k => ({ k }))];
+      await pool(all, 4, async x => { const r = await retry(() => call('backupGet', x)); if (r.v != null) items.push({ ...x, v: r.v }); }, (d, t) => msg.textContent = `Đang tải ${d}/${t} mục…`);
+      const parts = ['{"app":"thi-trac-nghiem-backup","v":1,"at":' + Date.now() + ',"items":[', ...items.map((x, i) => (i ? ',' : '') + JSON.stringify(x)), ']}'];
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(parts, { type: 'application/json' }));
+      a.download = 'sao-luu-thi-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
+      msg.textContent = `✓ Đã sao lưu ${items.length} mục (${(parts.reduce((s, p) => s + p.length, 0) / 1048576).toFixed(1)} MB). Tệp nằm trong thư mục Tải xuống.`;
+    } finally { $('#bkGo').disabled = false; }
+  });
+  $('#bkRestore').onclick = guard(async () => {
+    const f = $('#bkFile').files[0]; if (!f) return alert('Hãy chọn tệp sao lưu trước.');
+    let d; try { d = JSON.parse(await f.text()); } catch { return alert('Tệp không đọc được.'); }
+    if (d.app !== 'thi-trac-nghiem-backup' || !Array.isArray(d.items)) return alert('Đây không phải tệp sao lưu của trang thi.');
+    if (!confirm(`Khôi phục ${d.items.length} mục từ tệp sao lưu ngày ${new Date(d.at).toLocaleString('vi')}? Mục trùng mã sẽ bị ghi đè.`)) return;
+    const msg = $('#bkMsg2'); $('#bkRestore').disabled = true;
+    try {
+      // Dữ liệu nặng (test, trang đề) lên trước, danh sách đề/lớp lên sau cùng
+      const keys = d.items.filter(x => x.k != null), fields = d.items.filter(x => x.k == null), bad = [];
+      for (const [name, list] of [['dữ liệu đề', keys], ['danh sách', fields]])
+        await pool(list, 4, async x => { try { await retry(() => call('backupPut', x)); } catch (e) { bad.push(e.message); } }, (n, t) => msg.textContent = `Đang khôi phục ${name} ${n}/${t}…`);
+      msg.textContent = bad.length ? `Khôi phục xong nhưng ${bad.length} mục lỗi: ${bad[0]}` : `✓ Đã khôi phục ${d.items.length} mục. Tải lại trang để xem.`;
+    } finally { $('#bkRestore').disabled = false; }
+  });
 }

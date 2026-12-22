@@ -463,6 +463,16 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   assert.equal((await call('snapshot', idr2)).want, true, 'giáo viên mở xem thì học sinh gửi ảnh');
   await call('snapshot', { ...idr2, image: jpgR });
   assert.equal((await call('snapshots', { token: T, id: mkr.id, ids: [str2.attemptId] })).images[str2.attemptId], jpgR);
+  // Sao lưu và khôi phục
+  const bkP = await call('backupPlan', { token: T }); assert.equal(bkP.code, 200, JSON.stringify(bkP));
+  assert.ok(bkP.fields.some(x => x.h === 'exams' && x.f === mkr.id), 'đề có trong bản sao lưu'); assert.ok(bkP.keys.some(k => k.startsWith('tst:')), 'bộ test có trong bản sao lưu');
+  const bkI = []; for (const x of [...bkP.fields.filter(x => x.h === 'exams' && x.f === mkr.id), ...bkP.keys.map(k => ({ k }))]) { const g = await call('backupGet', { token: T, ...x }); if (g.v != null) bkI.push({ ...x, v: g.v }); }
+  const exR = (await call('getExam', { token: T, id: mkr.id })).exam;
+  await call('deleteExam', { token: T, id: mkr.id }); assert.equal((await call('getExam', { token: T, id: mkr.id })).exam, null, 'đã xoá');
+  for (const x of bkI) assert.equal((await call('backupPut', { token: T, ...x })).code, 200);
+  assert.equal((await call('getTests', { token: T, id: mkr.id, pid: exR.problems[0].id })).tests.length, 1, 'khôi phục được cả bộ test');
+  assert.notEqual((await call('backupGet', { token: T, k: 'att:abc' })).code, 200, 'khoá ngoài danh sách bị chặn');
+  assert.notEqual((await call('backupPut', { token: T, h: 'adminpw', f: 'x', v: '"a"' })).code, 200);
   await call('deleteExam', { token: T, id: mkr.id }).catch(() => {});
   await call('deleteExam', { token: T, id: mkt.id }).catch(() => {});
   await call('deleteExam', { token: T, id: mkq.id }).catch(() => {});
