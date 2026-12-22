@@ -417,6 +417,8 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   const rsq = await call('results', { token: T, id: mkq.id }); assert.deepEqual(rsq.probs.map(p => p.max), [6, 4]);
   assert.deepEqual(rsq.rows.find(r => r.id === sq5.attemptId).pscores, [0, 4], 'điểm từng bài');
   assert.deepEqual(rsq.rows.find(r => r.id === sq4.attemptId).pscores, [0, null], 'bài đã nộp tạm cũng có điểm');
+  // Học sinh đang làm đã "Nộp bài này": giáo viên thấy điểm tạm và số test ngay
+  const rq4 = rsq.rows.find(r => r.id === sq4.attemptId); assert.equal(rq4.provScore, 0); assert.ok(rq4.bad > 0 && rq4.ok === 0, 'test đúng/sai tạm tính');
   const rkT = await call('submissions', { token: T, id: mkq.id }), rkS = await call('board', iq5);
   assert.deepEqual(rkT.rank.map(r => [r.id, r.score, r.ok, r.bad, r.done]).sort(), rkS.rows.map(r => [r.id, r.score, r.ok, r.bad, r.done]).sort(), 'bảng xếp hạng phòng thi và giáo viên phải giống nhau');
   assert.equal(rkT.max, rkS.max); assert.equal(rkT.rows.length, rkS.subs.length);

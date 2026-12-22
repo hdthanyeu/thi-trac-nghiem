@@ -201,7 +201,7 @@ function provRes(exam, ps) {
 // Một nguồn dữ liệu chung cho "danh sách nộp bài" và "bảng xếp hạng" ở cả phòng thi lẫn trang giáo viên
 function codeBoard(exam, atts, ress, pss) {
   const merged = { ...ress };
-  for (const a of Object.values(atts)) if (!merged[a.id]) { const r = provRes(exam, pss?.[a.id]); if (r) merged[a.id] = r; }
+  for (const a of Object.values(atts)) if (!merged[a.id] || (merged[a.id].pending && !merged[a.id].detail)) { const r = provRes(exam, pss?.[a.id]); if (r) merged[a.id] = r; }
   const list = Object.values(atts).filter(a => merged[a.id]);
   const rows = list.map(a => {
     const r = merged[a.id], base = { id: a.id, name: a.name, cls: a.cls, total: exam.problems.length };
@@ -979,12 +979,14 @@ const admin = {
     for (const a of Object.values(att))
       if (!res[a.id] && expired(a)) res[a.id] = await finish(exam, a);
     const pss = isCode(exam) ? await allH('ps:' + id) : {};
+    const provT = a => { if (!isCode(exam)) return null; const g = exam.problems.map((p, i) => pss[a.id]?.[i]?.g && pss[a.id][i].v === pver(p) ? pss[a.id][i].g : null).filter(Boolean); return g.length ? { ok: g.reduce((x, d) => x + d.passed, 0), bad: g.reduce((x, d) => x + d.total - d.passed, 0) } : null; };
+    const provScore = ps => { const v = (ps || []).filter(x => x != null); if (!v.length) return null; const raw = v.reduce((x, y) => x + y, 0); return exam.scoring === 'sum' ? +raw.toFixed(2) : +(raw / codeMax(exam) * 10).toFixed(2); };
     // Điểm từng bài: lấy từ kết quả chấm cuối; chưa nộp thì lấy từ các bài đã "Nộp bài này"
-    const pscores = a => { if (!isCode(exam)) return undefined; const r = res[a.id]; return exam.problems.map((p, i) => { const d = r?.detail?.[i] ?? (r ? null : pss[a.id]?.[i]?.g && pss[a.id][i].v === pver(p) ? pss[a.id][i].g : null); return d && d.weight ? +((p.points || 1) * d.earned / d.weight).toFixed(2) : null; }); };
+    const pscores = a => { if (!isCode(exam)) return undefined; const r = res[a.id]; return exam.problems.map((p, i) => { const d = r?.detail?.[i] ?? (pss[a.id]?.[i]?.g && pss[a.id][i].v === pver(p) ? pss[a.id][i].g : null); return d && d.weight ? +((p.points || 1) * d.earned / d.weight).toFixed(2) : null; }); };
     const queue = Object.entries(await allH('wait:' + id)).filter(([k, w]) => Date.now() - w.at < 40000 && !Object.values(att).some(a => a.sKey === k)).map(([, w]) => ({ name: w.name, cls: w.cls }));
     return { waiting: waiting(exam), opensAt: exam.opensAt || 0, queue, rows: Object.values(att).map(a => ({ reason: res[a.id]?.reason || '', phone: !!a.phone, id: a.id, name: a.name, cls: a.cls, code: a.code, device: a.device.slice(0, 8),
-      pending: !!res[a.id]?.pending, gradeErr: res[a.id]?.gradeErr || '', ok: res[a.id]?.detail?.reduce((x, d) => x + d.passed, 0) ?? null, bad: res[a.id]?.detail?.reduce((x, d) => x + d.total - d.passed, 0) ?? null, gradedAt: res[a.id]?.gradedAt || 0, startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, edited: !!res[a.id]?.edited, violations: vio[a.id] || 0,
-      pscores: pscores(a), answered: (ans[a.id] || res[a.id]?.answers || []).filter(x => x !== null && x !== '').length, total: a.layout.length })),
+      pending: !!res[a.id]?.pending, gradeErr: res[a.id]?.gradeErr || '', ok: res[a.id]?.detail?.reduce((x, d) => x + d.passed, 0) ?? provT(a)?.ok ?? null, bad: res[a.id]?.detail?.reduce((x, d) => x + d.total - d.passed, 0) ?? provT(a)?.bad ?? null, gradedAt: res[a.id]?.gradedAt || 0, startedAt: a.startedAt, submittedAt: res[a.id]?.at || 0, score: res[a.id]?.score ?? null, edited: !!res[a.id]?.edited, violations: vio[a.id] || 0,
+      pscores: pscores(a), provScore: res[a.id]?.score == null || res[a.id]?.pending ? provScore(pscores(a)) : null, answered: (ans[a.id] || res[a.id]?.answers || []).filter(x => x !== null && x !== '').length, total: a.layout.length })),
       probs: isCode(exam) ? exam.problems.map(p => ({ title: p.title, max: p.points || 1 })) : undefined };
   },
   async submissions({ id }) {
