@@ -897,8 +897,7 @@ const admin = {
   },
   async testJudge() {
     const t0 = Date.now();
-    const py = await judged(cfg => runOne(cfg, { lang: 'python', code: 'print(1+1)' }));
-    const cpp = await judged(cfg => runOne(cfg, { lang: 'cpp', code: '#include <cstdio>\nint main(){puts("2");}' }));
+    const [py, cpp] = await Promise.all([judged(cfg => runOne(cfg, { lang: 'python', code: 'print(1+1)' })), judged(cfg => runOne(cfg, { lang: 'cpp', code: '#include <cstdio>\nint main(){puts("2");}' }))]); // chạy song song cho nhanh
     return { python: py.stdout.trim() === '2', cpp: cpp.stdout.trim() === '2', ms: Date.now() - t0, note: [py.compile || py.stderr, cpp.compile || cpp.stderr].filter(Boolean).join(' | ').slice(0, 300) };
   },
   // Chấm các bài chờ chấm (hoặc chấm lại tất cả khi đổi bộ test); mỗi lần chấm vài bài, trình duyệt gọi lặp lại
