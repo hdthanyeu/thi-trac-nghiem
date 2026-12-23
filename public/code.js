@@ -196,8 +196,8 @@ function codeUI() {
   const makeCM = (a, p) => {
     if (cm) { cm.toTextArea(); cm = null; }
     if (!window.CodeMirror) { $('#src').value = a.code; return; }
-    cm = CodeMirror.fromTextArea($('#src'), { mode: modeOf(a.lang), theme: 'darcula', lineNumbers: true, indentUnit: 4, tabSize: 4, indentWithTabs: false, smartIndent: true, matchBrackets: true, autoCloseBrackets: { pairs: '()[]{}\'\'""', explode: '[]{}' }, styleActiveLine: true, lineWrapping: false,
-      extraKeys: { Tab: c => { if (c.somethingSelected()) c.indentSelection('add'); else if (!snipNext(c)) c.replaceSelection('    ', 'end'); }, Esc: c => { c.state.snip?.marks.forEach(m => m.clear()); c.state.snip = null; return CodeMirror.Pass; }, 'Shift-Tab': c => c.indentSelection('subtract'), 'Ctrl-Space': c => c.showHint({ hint: hintFn(entry(cur).lang) }), 'Ctrl-/': c => { const f = c.getCursor('from'), t = c.getCursor('to'), cm_ = entry(cur).lang === 'cpp' ? '//' : '#'; for (let l = f.line; l <= t.line; l++) { const x = c.getLine(l); c.replaceRange(x.trimStart().startsWith(cm_) ? x.replace(cm_ + ' ', '').replace(cm_, '') : cm_ + ' ' + x, { line: l, ch: 0 }, { line: l, ch: x.length }); } } } });
+    try { cm = CodeMirror.fromTextArea($('#src'), { mode: modeOf(a.lang), theme: 'darcula', lineNumbers: true, indentUnit: 4, tabSize: 4, indentWithTabs: false, smartIndent: true, matchBrackets: true, autoCloseBrackets: { pairs: '()[]{}\'\'""', explode: '[]{}' }, styleActiveLine: true, lineWrapping: false,
+      extraKeys: { Tab: c => { if (c.somethingSelected()) c.indentSelection('add'); else if (!snipNext(c)) c.replaceSelection('    ', 'end'); }, Esc: c => { c.state.snip?.marks.forEach(m => m.clear()); c.state.snip = null; return CodeMirror.Pass; }, 'Shift-Tab': c => c.indentSelection('subtract'), 'Ctrl-Space': c => c.showHint({ hint: hintFn(entry(cur).lang) }), 'Ctrl-/': c => { const f = c.getCursor('from'), t = c.getCursor('to'), cm_ = entry(cur).lang === 'cpp' ? '//' : '#'; for (let l = f.line; l <= t.line; l++) { const x = c.getLine(l); c.replaceRange(x.trimStart().startsWith(cm_) ? x.replace(cm_ + ' ', '').replace(cm_, '') : cm_ + ' ' + x, { line: l, ch: 0 }, { line: l, ch: x.length }); } } } }); } catch (e) { cm = null; $('#src').value = a.code; applyLock(); return; } // trình soạn code lỗi: dùng ô nhập thường để học sinh vẫn gõ được
     cm.setValue(a.code);
     cm.on('change', (c, ch) => {
       const code = c.getValue(); entry(cur).code = code; saveLocal();
@@ -206,7 +206,19 @@ function codeUI() {
         if (m && (m[0].length >= 2 || /include/.test(ln)) && !c.state.completionActive) c.showHint({ hint: hintFn(entry(cur).lang), completeSingle: false });
       }
     });
-    applyFs(); applyLock();
+    applyFs(); applyLock(); watchCM();
+  };
+  // Trình soạn code đôi khi dựng sai kích thước (máy lạ, phóng to/thu nhỏ, toàn màn hình): vẽ lại khi cần, hỏng hẳn thì chuyển sang ô nhập thường, không để học sinh mất khả năng gõ
+  let cmWatch = false;
+  const cmOk = () => { try { const w = cm.getWrapperElement(), g = w.querySelector('.CodeMirror-gutters'); return w.clientWidth > 120 && w.clientHeight > 60 && cm.getScrollerElement().clientWidth > 120 && (!g || g.getBoundingClientRect().width < w.clientWidth * .5); } catch { return false; } };
+  const plainEditor = () => { if (!cm) return; const v = entry(cur).code; try { cm.toTextArea(); } catch {} cm = null; $('#src').value = v; applyLock(); };
+  const watchCM = () => {
+    [0, 150, 600].forEach(t => setTimeout(() => cm && cm.refresh(), t));
+    setTimeout(() => { if (cm && !cmOk()) { cm.refresh(); setTimeout(() => { if (cm && !cmOk()) plainEditor(); }, 500); } }, 900);
+    if (cmWatch) return; cmWatch = true;
+    const re = () => cm && cm.refresh();
+    try { new ResizeObserver(re).observe($('#edwrap')); } catch {}
+    ['resize', 'fullscreenchange'].forEach(ev => window.addEventListener(ev, re)); document.addEventListener('fullscreenchange', re); document.addEventListener('visibilitychange', () => { if (!document.hidden) re(); });
   };
   const isLocked = i => !redo && (S.locked || []).includes(i);
   const applyLock = () => {
