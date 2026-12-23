@@ -1193,6 +1193,6 @@ export default async function handler(req, res) {
   } catch (e) {
     if (!e.code) console.error(e);
     const full = !e.code && /plan limit|max (daily|monthly|request|data)|quota|exceeded|upgrade/i.test(String(e.message));
-    res.status(full ? 503 : e.code || 500).json({ error: full ? 'Cơ sở dữ liệu Upstash đã hết hạn mức của gói miễn phí. Thầy/cô vào console.upstash.com, mở database, bấm Upgrade hoặc bật Auto Upgrade, hoặc xoá bớt dữ liệu cũ rồi thử lại.' : e.message });
+    res.status(full ? 503 : e.code || 500).json({ error: full ? 'Hết lưu lượng truy cập.' : e.message });
   }
 }
