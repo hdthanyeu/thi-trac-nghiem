@@ -745,7 +745,7 @@ async function printPapers(id, attemptIds, cls, label) {
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
     wait.remove(); alert('Đã lưu: ' + (handle?.name || fname));
   } catch (e) { alert(e.message); }
-  finally { appBox.style.display = appShown; wait.remove(); host.remove(); }
+  finally { wait.remove(); host.remove(); }
 }
 
 async function paper(id, attemptId) {

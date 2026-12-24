@@ -3,6 +3,20 @@ import assert from 'node:assert/strict';
 process.env.MEMORY_DB = '1'; process.env.ADMIN_PASSWORD = 'matkhauthu1';
 const { default: handler } = await import('./api/index.js');
 await import('./public/parser.js');
+// Cộng điểm đề trắc nghiệm theo cấu trúc 12 câu Phần I (0,25), 4 câu Phần II (1), 6 câu Phần III (0,5) = 10 điểm
+{
+  const { grade } = await import('./lib/exam.js');
+  const qs = [...Array(12)].map(() => ({ type: 'mc', q: 'q', opts: ['a', 'b', 'c', 'd'], ans: 1 })), tfv = [true, false, true, false];
+  for (let i = 0; i < 4; i++) qs.push({ type: 'tf', q: 'q', items: tfv.map((v, k) => ({ t: 'x' + k, v })) });
+  for (let i = 0; i < 6; i++) qs.push({ type: 'sa', q: 'q', ans: '3,5|3.50' });
+  const ex = { questions: qs, points: { mc: .25, tf: 1, sa: .5 } }, lay = qs.map((q, qi) => ({ qi, order: q.type === 'sa' ? [] : [0, 1, 2, 3] }));
+  const ans = f => lay.map(({ qi }) => f(qs[qi]));
+  assert.equal(grade(ex, lay, ans(q => q.type === 'mc' ? 1 : q.type === 'tf' ? tfv : '3.5')).score, 10);
+  assert.equal(grade(ex, lay, []).score, 0);
+  for (const [n, pts] of [[1, .1], [2, .25], [3, .5], [4, 1]]) assert.equal(grade(ex, lay, ans(q => q.type === 'tf' ? tfv.map((v, k) => k < n ? v : !v) : null)).raw, pts * 4, 'Phần II đúng ' + n + ' ý');
+  assert.equal(grade(ex, lay, ans(q => q.type === 'sa' ? '3,5' : null)).raw, 3);
+  assert.equal(grade(ex, lay, ans(q => q.type === 'sa' ? '4' : null)).raw, 0);
+}
 async function call(action, data = {}, cookie = '') {
   let code, out;
   const res = { setHeader() {}, status(c) { code = c; return this; }, json(o) { out = o; } };
