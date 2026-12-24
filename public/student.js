@@ -311,7 +311,7 @@ function open_(data) {
   saver = setInterval(save, 45000);
   if (stream) {
     stream.getVideoTracks()[0].onended = () => { stream = null; violation(); clearInterval(saver); clearTimeout(shooter); resumeGate(); };
-    startShots();
+    // đã tắt chụp ảnh màn hình định kỳ để không tốn dung lượng; vẫn yêu cầu chia sẻ màn hình để giám sát
   }
 }
 

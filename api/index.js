@@ -495,16 +495,8 @@ const student = {
     await redis('HINCRBY', 'away:' + exam.id, att.id, Math.min(ms, 6 * 3600000)); return {};
   },
 
-  // Ảnh màn hình chỉ được lưu khi giáo viên đang mở xem (snapwant), để không tốn dung lượng và băng thông Upstash
-  async snapshot(b) {
-    const examId = String(b.examId || '');
-    if (!b.image) return { want: !!(await redis('GET', 'snapwant:' + examId)) };
-    const att = await onlyAttempt(b);
-    need(typeof b.image === 'string' && b.image.startsWith('data:image/jpeg;base64,') && b.image.length < 150000, 'Ảnh không hợp lệ.');
-    if (!(await redis('GET', 'snapwant:' + examId))) return { want: false };
-    await redis('SET', 'snap:' + att.id, b.image, 'EX', 300);
-    return { want: true };
-  },
+  // Đã tắt chụp ảnh màn hình để không tốn dung lượng: máy cũ gửi ảnh lên cũng không được lưu
+  async snapshot() { return { want: false }; },
 
   // Chạy thử trực tiếp: chạy mã của em với dữ liệu em nhập (không chấm, không tính điểm)
   async run(b) {
