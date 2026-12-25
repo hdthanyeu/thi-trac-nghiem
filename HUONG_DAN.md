@@ -29,3 +29,4 @@ Lớp học → nhập Excel → Đề thi → Tạo đề mới → Mở đề.
 - Giám sát màn hình chỉ chạy trên máy tính (Chrome/Edge); học sinh phải đồng ý chia sẻ toàn màn hình. Điện thoại không hỗ trợ: hãy tắt tuỳ chọn này. Ảnh màn hình tự xoá sau 15 phút.
 - "Đánh dấu máy" dựa trên trình duyệt: đổi trình duyệt hoặc dùng ẩn danh sẽ thành máy khác. Giới hạn một lần theo học sinh trong danh sách vẫn có hiệu lực.
 - Gói miễn phí có hạn mức; hãy xem mức dùng Upstash sau buổi thi đầu.
+ 
