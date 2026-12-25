@@ -86,6 +86,12 @@ assert.equal(b.code, 200);
   const cs = await call('saveExam', { token, exam: { ...base, id: ex.id, questions: qz, tfPts: [.5, 1, 1.8, 2] } });
   assert.equal(cs.rescored.changed, 1); assert.equal(await sc(), 9, 'đúng 3 ý được 1,8 điểm của câu 2 điểm');
   assert.equal((await call('getExam', { token, id: ex.id })).exam.points.tf, 2);
+  // Sửa nhanh đáp án từng câu (setKey): đặt ý 4 = Sai như ban đầu, đúng 4 ý
+  const sk = await call('setKey', { token, id: ex.id, keys: [{ i: 0, items: [true, false, true, true] }] });
+  assert.equal(sk.code, 200, JSON.stringify(sk)); assert.equal(sk.rescored.total, 1);
+  assert.equal(await sc(), 10, 'setKey: điểm tự chấm lại');
+  assert.equal((await call('setKey', { token, id: ex.id, keys: [{ i: 0, items: [true] }] })).code, 400);
+  assert.equal((await call('setKey', { token, id: ex.id, keys: [{ i: 5, ans: 1 }] })).code, 400);
   // Thêm ý mới khi đã có bài làm thì bị chặn
   const more = [{ ...qz[0], items: [...qz[0].items, { t: 'ý5', v: true }] }];
   assert.equal((await call('saveExam', { token, exam: { ...base, id: ex.id, questions: more } })).code, 400);

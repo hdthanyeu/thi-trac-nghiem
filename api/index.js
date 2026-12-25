@@ -31,8 +31,8 @@ async function checkAdmin(token) {
   need(t && t.active !== false, 'Tài khoản không còn hiệu lực. Vui lòng đăng nhập lại.', 401);
   return { admin: false, user, name: t.name || user, classes: t.classes || [] };
 }
-const TEACHER_ACTIONS = new Set(['overview', 'getExam', 'getTests', 'saveExam', 'putTests', 'uploadPage', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'snapshots', 'forceSubmit', 'allowRetake', 'gradeCode', 'saveClass', 'saveClassSubjects', 'putTestPart', 'commitTests', 'changePassword', 'me', 'competency', 'saveCompetency']);
-const EXAM_ACTIONS = new Set(['getExam', 'getTests', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'forceSubmit', 'allowRetake', 'gradeCode']);
+const TEACHER_ACTIONS = new Set(['overview', 'getExam', 'getTests', 'saveExam', 'setKey', 'putTests', 'uploadPage', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'snapshots', 'forceSubmit', 'allowRetake', 'gradeCode', 'saveClass', 'saveClassSubjects', 'putTestPart', 'commitTests', 'changePassword', 'me', 'competency', 'saveCompetency']);
+const EXAM_ACTIONS = new Set(['getExam', 'getTests', 'setKey', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'forceSubmit', 'allowRetake', 'gradeCode']);
 const canExam = (who, e) => who.admin || (!!e && (e.classes || []).length > 0 && e.classes.every(c => who.classes.includes(c)));
 
 // Nhớ tạm trong máy chủ để hàng trăm học sinh không phải đọc lại đề (đề có ảnh rất nặng)
@@ -1001,6 +1001,22 @@ const admin = {
     if (old && !isCode(out) && scoreSig(old) !== scoreSig(out)) { cache.clear(); rescored = await rescoreExam(out, await allH('att:' + out.id), await allH('res:' + out.id)); }
     return { id: out.id, rescored };
   },
+  // Sửa nhanh đáp án từng câu (không gửi lại cả đề): chấm lại các bài đã nộp ngay
+  async setKey({ id, keys }) {
+    const exam = await getH('exams', id); need(exam && !isCode(exam), 'Không có đề.');
+    need(Array.isArray(keys) && keys.length, 'Chưa có thay đổi.');
+    const before = scoreSig(exam);
+    for (const k of keys) {
+      const q = exam.questions[k.i]; need(q, 'Không có câu ' + (Number(k.i) + 1) + '.');
+      if (q.type === 'mc') { need(Number.isInteger(k.ans) && k.ans >= 0 && k.ans < q.opts.length, 'Đáp án câu ' + (k.i + 1) + ' chưa hợp lệ.'); q.ans = k.ans; }
+      else if (q.type === 'tf') { need(Array.isArray(k.items) && k.items.length === q.items.length && k.items.every(v => typeof v === 'boolean'), 'Đáp án câu ' + (k.i + 1) + ' chưa hợp lệ.'); q.items.forEach((it, j) => { it.v = k.items[j]; }); }
+      else { need(String(k.ans ?? '').trim(), 'Đáp án câu ' + (k.i + 1) + ' đang trống.'); q.ans = String(k.ans).trim(); }
+    }
+    await setH('exams', id, exam);
+    let rescored = null;
+    if (scoreSig(exam) !== before) { cache.clear(); rescored = await rescoreExam(exam, await allH('att:' + id), await allH('res:' + id)); }
+    return { rescored };
+  },
   // how = 'now': mở là thi luôn; how = 'together': vào phòng chờ, thi cùng khi đến giờ hoặc khi giáo viên bấm bắt đầu
   async toggle({ id, how }) {
     const e = await getH('exams', id); need(e, 'Không có đề.');
@@ -1203,7 +1219,7 @@ export default async function handler(req, res) {
     }
     const out = await fn(body, ctx);
     // Giáo viên vừa thay đổi dữ liệu thì bỏ bản nhớ tạm
-    if (Object.hasOwn(admin, action) && /^(save|delete|toggle|startNow|forceSubmit|allowRetake|editResult|clearResults|gradeCode|backupPut)/.test(action)) cache.clear();
+    if (Object.hasOwn(admin, action) && /^(save|setKey|delete|toggle|startNow|forceSubmit|allowRetake|editResult|clearResults|gradeCode|backupPut)/.test(action)) cache.clear();
     res.status(200).json(out);
   } catch (e) {
     if (!e.code) console.error(e);

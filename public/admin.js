@@ -40,7 +40,7 @@ async function home() {
   await load();
   app.innerHTML = '<button id="new">+ Tạo đề mới</button><button id="newcode" class="green">💻 Tạo đề lập trình</button>' + (data.admin ? '<button id="judge" class="alt">⚙️ Máy chấm</button>' : '') + data.exams.map(e => `<div class="card"><b>${esc(e.title)}</b>
     <div class="muted">${e.kind === 'code' ? '💻 Lập trình' : e.mode === 'exam' ? 'Kiểm tra' : 'Ôn tập · ' + esc(groupName(e))} · ${esc(e.subject)} · ${e.count} ${e.kind === 'code' ? 'bài' : 'câu'} · ${e.waiting ? '⏳ Phòng chờ' + (e.opensAt ? ', tự bắt đầu lúc ' + when(e.opensAt) : '') : e.open ? '🟢 Đang mở' : '⚪ Đang đóng'}</div>
-    <div data-id="${e.id}">${e.open ? '<button data-a="toggle">Đóng đề</button>' : e.mode === 'exam' ? '<button data-a="now" class="green">▶ Thi luôn</button><button data-a="together">👥 Thi cùng</button>' : '<button data-a="toggle">Mở đề</button>'}${e.waiting ? '<button data-a="go" class="red">▶ Bắt đầu thi ngay</button>' : ''}<button data-a="results" class="alt">Kết quả & giám sát</button>
+    <div data-id="${e.id}">${e.open ? '<button data-a="toggle">Đóng đề</button>' : e.mode === 'exam' ? '<button data-a="now" class="green">▶ Thi luôn</button><button data-a="together">👥 Thi cùng</button>' : '<button data-a="toggle">Mở đề</button>'}${e.waiting ? '<button data-a="go" class="red">▶ Bắt đầu thi ngay</button>' : ''}<button data-a="results" class="alt">Kết quả & giám sát</button>${e.kind === 'code' ? '' : '<button data-a="key" class="alt">Đáp án</button>'}
     <button data-a="edit" class="alt">Sửa</button><button data-a="del" class="red">Xoá</button></div></div>`).join('');
   $('#new').onclick = () => edit();
   $('#newcode').onclick = () => editCode();
@@ -51,9 +51,40 @@ async function home() {
     if (a === 'now' || a === 'together') { await call('toggle', { id, how: a }); await home(); }
     if (a === 'go' && confirm('Cho học sinh trong phòng chờ bắt đầu làm bài ngay?')) { await call('startNow', { id }); await home(); }
     if (a === 'results') await results(id);
+    if (a === 'key') await keyPage(id);
     if (a === 'edit') { const ex = (await call('getExam', { id })).exam; if (ex.kind === 'code') editCode(ex); else edit(ex); }
     if (a === 'del' && confirm('Xoá đề và toàn bộ kết quả?')) { await call('deleteExam', { id }); await home(); }
   }));
+}
+
+// Sửa nhanh đáp án từng câu; lưu xong tự chấm lại các bài đã nộp
+async function keyPage(id) {
+  clearInterval(poll);
+  const ex = (await call('getExam', { id })).exam;
+  const L = 'ABCDEFGH', short = t => { t = String(t || '').replace(/\s+/g, ' '); return t.length > 110 ? t.slice(0, 110) + '…' : t; };
+  const rows = ex.questions.map((q, i) => {
+    let ctl = '';
+    if (q.type === 'mc') ctl = q.opts.map((o, k) => `<label class="kopt"><input type="radio" name="k${i}" value="${k}" ${q.ans === k ? 'checked' : ''}> <b>${L[k]}</b></label>`).join(' ');
+    else if (q.type === 'tf') ctl = q.items.map((it, k) => `<label class="kopt">${'abcd'[k] || k + 1}) <select data-tf="${i}:${k}" style="width:auto"><option value="1" ${it.v ? 'selected' : ''}>Đúng</option><option value="0" ${it.v ? '' : 'selected'}>Sai</option></select></label>`).join(' ');
+    else ctl = `<input data-sa="${i}" value="${esc(q.ans)}" placeholder="Đáp án (nhiều đáp án ngăn bằng |)" style="max-width:320px">`;
+    return `<div class="krow" style="padding:8px 0;border-bottom:1px solid #e5e7eb"><div><b>Câu ${i + 1}</b> <span class="muted">${esc(short(q.q))}</span></div><div>${ctl}</div></div>`;
+  }).join('');
+  app.innerHTML = `<div class="card"><h2>Đáp án: ${esc(ex.title)}</h2><p class="muted">Chọn lại đáp án đúng của câu cần sửa rồi bấm Lưu. Hệ thống tự chấm lại các bài đã nộp (bài thầy/cô đã sửa điểm tay được giữ nguyên).</p>
+  <button id="ksave">Lưu và chấm lại</button><button class="alt" id="kback">← Quay lại</button><span class="muted" id="kmsg"></span><div>${rows}</div><button id="ksave2">Lưu và chấm lại</button></div>`;
+  $('#kback').onclick = guard(home);
+  const save = guard(async () => {
+    const keys = [];
+    ex.questions.forEach((q, i) => {
+      if (q.type === 'mc') { const r = app.querySelector(`input[name=k${i}]:checked`); const v = r ? Number(r.value) : q.ans; if (v !== q.ans) keys.push({ i, ans: v }); }
+      else if (q.type === 'tf') { const v = q.items.map((_, k) => app.querySelector(`[data-tf="${i}:${k}"]`).value === '1'); if (v.some((x, k) => x !== q.items[k].v)) keys.push({ i, items: v }); }
+      else { const v = app.querySelector(`[data-sa="${i}"]`).value.trim(); if (v !== String(q.ans)) keys.push({ i, ans: v }); }
+    });
+    if (!keys.length) return alert('Chưa có đáp án nào thay đổi.');
+    const r = await call('setKey', { id, keys });
+    alert(`Đã sửa ${keys.length} câu.` + (r.rescored?.total ? ` Chấm lại ${r.rescored.total} bài đã nộp: ${r.rescored.changed} bài đổi điểm.` : ''));
+    await home();
+  });
+  $('#ksave').onclick = save; $('#ksave2').onclick = save;
 }
 
 function toText(e) {
