@@ -1,5 +1,5 @@
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { createHmac, randomUUID, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import '../public/parser.js';
 import { redis, getH, setH, allH, pipe } from '../lib/store.js';
 import { makeLayout, drawCounts, publicQuestions, grade, review } from '../lib/exam.js';
@@ -118,7 +118,7 @@ async function finish(exam, att, answers, reason, now = false) {
     let g = null;
     if (now) { try { g = await withTimeout(gradeCode(exam, clean, pre), 25000); } catch { /* máy chấm bận: để "chờ chấm", hệ thống tự chấm lại */ } }
     res = g ? { ...g, answers: clean, ...who } : { score: 0, raw: 0, max: codeMax(exam), pending: true, answers: clean, pre, ...who };
-  } else res = { ...grade(exam, att.layout, final), answers: final, ...who };
+  } else res = { ...grade(exam, att.layout, final), sv: scoreSig(exam), answers: final, ...who };
   await redis('HSETNX', k, att.id, JSON.stringify(res));
   return getH(k, att.id);
 }
@@ -188,6 +188,22 @@ function subRows(exam, att, res) {
       ms: Math.round(Math.max(0, ...ts.map(t => Number(t.t) || 0)) * 1000), mb: +(Math.max(0, ...ts.map(t => t.m || 0)) / 1024).toFixed(1),
       score: d?.weight ? +(pts * d.earned / d.weight).toFixed(2) : 0, max: pts, passed: d?.passed ?? 0, total: d?.total ?? 0 };
   }).filter(Boolean);
+}
+// Chấm lại điểm các bài trắc nghiệm đã nộp theo đáp án, điểm và cách tính hiện tại (bài giáo viên đã sửa điểm tay thì giữ nguyên)
+const scoreSig = e => createHash('md5').update(JSON.stringify([e.points, e.tfMode === 'official' ? 'o' : 'e', (e.questions || []).map(q => [q.type, q.ans, q.opts?.length, q.items?.map(i => i.v)])])).digest('hex').slice(0, 12);
+const sameShape = (a, b) => a.length === b.length && a.every((q, i) => q.type === b[i].type && (q.opts?.length || 0) === (b[i].opts?.length || 0) && (q.items?.length || 0) === (b[i].items?.length || 0));
+async function rescoreExam(exam, att, res) {
+  const sig = scoreSig(exam); let total = 0, changed = 0;
+  for (const [id, r] of Object.entries(res)) {
+    const a = att[id]; if (!a?.layout || !Array.isArray(r.answers) || r.pending || r.edited?.manual || r.sv === sig) continue;
+    total++;
+    let g; try { g = grade(exam, a.layout, r.answers); } catch { continue; }
+    if (g.score !== r.score || g.raw !== r.raw || g.max !== r.max) changed++;
+    Object.assign(r, g, { sv: sig });
+    await setH('res:' + exam.id, id, r);
+  }
+  if (total) cache.delete('rd:' + exam.id);
+  return { total, changed };
 }
 const codeMax = e => +e.problems.reduce((s, p) => s + (p.points || 1), 0).toFixed(3);
 
@@ -965,7 +981,7 @@ const admin = {
       shuffleQ: !!e.shuffleQ, shuffleA: !!e.shuffleA, monitor: e.mode !== 'practice' && !!e.monitor, allowPhone: e.allowPhone !== false,
       showAnswers: ['now', 'never', 'all'].includes(e.showAnswers) ? e.showAnswers : 'never',
       opensAt: num(e.opensAt, 0), closesAt: num(e.closesAt, 0),
-      pick: { mc: count(e.pick?.mc), tf: count(e.pick?.tf), sa: count(e.pick?.sa) }, maxViolations: count(e.maxViolations) ?? 2, tabKick: e.tabKick === true,
+      pick: { mc: count(e.pick?.mc), tf: count(e.pick?.tf), sa: count(e.pick?.sa) }, maxViolations: count(e.maxViolations) ?? 2, tabKick: e.tabKick === true, tfMode: e.tfMode === 'official' ? 'official' : 'even',
       points: { mc: num(e.points?.mc, .25), tf: num(e.points?.tf, 1), sa: num(e.points?.sa, .25) },
       questions: e.questions, images: e.images || {} };
     need(total(out), 'Số câu mỗi phần đang bằng 0 hết. Hãy nhập lại.');
@@ -973,11 +989,15 @@ const admin = {
     out.hold = lobbyOn(out) && (out.open && !old?.open ? true : !!old?.hold);
     // Đóng giờ hẹn cũ đã qua để lần mở mới vẫn có phòng chờ
     if (out.open && !old?.open && out.opensAt && out.opensAt < Date.now() - 12 * 3600000) out.opensAt = 0;
-    // Đổi nội dung đề khi đã có bài làm sẽ làm sai việc chấm
-    if (old && JSON.stringify(old.questions) !== JSON.stringify(out.questions))
-      need(!Object.keys(await allH('att:' + old.id)).length, 'Đề đã có bài làm, không sửa được câu hỏi. Hãy tạo đề mới hoặc xoá kết quả.');
+    // Đã có bài làm: chỉ cho sửa đáp án/chữ, không đổi số câu, dạng câu, số phương án (để các bài đã làm vẫn chấm lại được)
+    const changedQ = old && JSON.stringify(old.questions) !== JSON.stringify(out.questions);
+    if (changedQ && !sameShape(old.questions, out.questions))
+      need(!Object.keys(await allH('att:' + old.id)).length, 'Đề đã có bài làm nên chỉ sửa được đáp án và nội dung chữ, không thêm/xoá câu hoặc phương án. Hãy tạo đề mới hoặc xoá kết quả.');
     await setH('exams', out.id, out);
-    return { id: out.id };
+    // Sửa đáp án, điểm hoặc cách tính: chấm lại các bài đã nộp ngay
+    let rescored = null;
+    if (old && !isCode(out) && scoreSig(old) !== scoreSig(out)) { cache.clear(); rescored = await rescoreExam(out, await allH('att:' + out.id), await allH('res:' + out.id)); }
+    return { id: out.id, rescored };
   },
   // how = 'now': mở là thi luôn; how = 'together': vào phòng chờ, thi cùng khi đến giờ hoặc khi giáo viên bấm bắt đầu
   async toggle({ id, how }) {
@@ -1005,6 +1025,7 @@ const admin = {
     // Thu bài đã hết giờ của học sinh đã tắt trang
     for (const a of Object.values(att))
       if (!res[a.id] && expired(a)) res[a.id] = await finish(exam, a);
+    if (!isCode(exam)) await rescoreExam(exam, att, res); // bài cũ chấm theo cách cũ: cập nhật một lần
     const pss = pssAll;
     const provT = a => { if (!isCode(exam)) return null; const g = exam.problems.map((p, i) => pss[a.id]?.[i]?.g && pss[a.id][i].v === pver(p) ? pss[a.id][i].g : null).filter(Boolean); return g.length ? { ok: g.reduce((x, d) => x + d.passed, 0), bad: g.reduce((x, d) => x + d.total - d.passed, 0) } : null; };
     const provScore = ps => { const v = (ps || []).filter(x => x != null); if (!v.length) return null; const raw = v.reduce((x, y) => x + y, 0); return exam.scoring === 'sum' ? +raw.toFixed(2) : +(raw / codeMax(exam) * 10).toFixed(2); };
@@ -1061,7 +1082,7 @@ const admin = {
     const graded = grade(exam, att.layout, clean);
     const manual = score !== '' && score != null;
     if (manual) need(Number(score) >= 0 && Number(score) <= 10, 'Điểm phải từ 0 đến 10.');
-    await setH('res:' + id, att.id, { ...res, ...graded, score: manual ? +Number(score).toFixed(2) : graded.score, answers: clean,
+    await setH('res:' + id, att.id, { ...res, ...graded, sv: scoreSig(exam), score: manual ? +Number(score).toFixed(2) : graded.score, answers: clean,
       original: res.original || { score: res.score, answers: res.answers }, edited: { at: Date.now(), note, manual } });
     return {};
   },

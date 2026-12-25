@@ -288,6 +288,7 @@ function edit(e) {
     <label>Điểm mỗi câu Phần I<input type="number" step="0.05" id="pmc" value="${x.points.mc}"></label>
     <label>Điểm mỗi câu Phần II<input type="number" step="0.05" id="ptf" value="${x.points.tf}"></label>
     <label>Điểm mỗi câu Phần III (Toán: 0.5)<input type="number" step="0.05" id="psa" value="${x.points.sa}"></label></div>
+    <label>Cách tính điểm Phần II<select id="tfMode"><option value="even" ${x.tfMode === 'official' ? '' : 'selected'}>Chia đều theo ý (4 ý, sai 1 ý trừ 1/4 điểm câu)</option><option value="official" ${x.tfMode === 'official' ? 'selected' : ''}>Thang đề từ 2025 (đúng 1/2/3/4 ý = 10%/25%/50%/100%)</option></select></label>
     <p><b>Số câu mỗi học sinh làm</b> <span class="muted">(rút ngẫu nhiên từ ngân hàng đề; để trống = lấy tất cả, 0 = bỏ phần đó)</span></p><div class="grid">
     ${[['mc', 'I'], ['tf', 'II'], ['sa', 'III']].map(([t, r]) => `<label>Số câu Phần ${r}<input type="number" min="0" step="1" id="n${t}" value="${pick[t] ?? ''}" placeholder="Tất cả"></label>`).join('')}
     <label>Rời màn hình mấy lần thì tự thu bài (0 = không thu)<input type="number" min="0" step="1" id="maxVio" value="${x.maxViolations ?? 2}"></label>
@@ -325,12 +326,13 @@ function edit(e) {
     const used = JSON.stringify(p.questions), time = id => $(id).value ? new Date($(id).value).getTime() : 0;
     const exam = { id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, mode: $('#mode').value, duration: $('#duration').value,
       showAnswers: $('#showAnswers').value, opensAt: time('#opensAt'), closesAt: time('#closesAt'),
-      pick: { mc: $('#nmc').value, tf: $('#ntf').value, sa: $('#nsa').value }, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked,
+      pick: { mc: $('#nmc').value, tf: $('#ntf').value, sa: $('#nsa').value }, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked, tfMode: $('#tfMode').value,
       points: { mc: $('#pmc').value, tf: $('#ptf').value, sa: $('#psa').value }, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value),
       shuffleQ: $('#shuffleQ').checked, shuffleA: $('#shuffleA').checked, monitor: $('#monitor').checked, allowPhone: $('#allowPhone').checked, lobby: x.lobby !== false, open: !!x.open,
       questions: p.questions, images: Object.fromEntries(Object.entries(images).filter(([k]) => used.includes(`[[img:${k}]]`))) };
     if (JSON.stringify(exam).length > 900000) return alert('Đề quá nặng (nhiều ảnh). Hãy giảm số ảnh hoặc tách đề.');
-    await call('saveExam', { exam }); await home();
+    const sv = await call('saveExam', { exam }); await home();
+    if (sv.rescored?.total) alert(`Đã lưu. Chấm lại ${sv.rescored.total} bài đã nộp: ${sv.rescored.changed} bài đổi điểm.`);
   });
 }
 

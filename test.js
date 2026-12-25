@@ -9,11 +9,16 @@ await import('./public/parser.js');
   const qs = [...Array(12)].map(() => ({ type: 'mc', q: 'q', opts: ['a', 'b', 'c', 'd'], ans: 1 })), tfv = [true, false, true, false];
   for (let i = 0; i < 4; i++) qs.push({ type: 'tf', q: 'q', items: tfv.map((v, k) => ({ t: 'x' + k, v })) });
   for (let i = 0; i < 6; i++) qs.push({ type: 'sa', q: 'q', ans: '3,5|3.50' });
-  const ex = { questions: qs, points: { mc: .25, tf: 1, sa: .5 } }, lay = qs.map((q, qi) => ({ qi, order: q.type === 'sa' ? [] : [0, 1, 2, 3] }));
+  const ex = { questions: qs, points: { mc: .25, tf: 1, sa: .5 }, tfMode: 'official' }, lay = qs.map((q, qi) => ({ qi, order: q.type === 'sa' ? [] : [0, 1, 2, 3] }));
   const ans = f => lay.map(({ qi }) => f(qs[qi]));
   assert.equal(grade(ex, lay, ans(q => q.type === 'mc' ? 1 : q.type === 'tf' ? tfv : '3.5')).score, 10);
   assert.equal(grade(ex, lay, []).score, 0);
   for (const [n, pts] of [[1, .1], [2, .25], [3, .5], [4, 1]]) assert.equal(grade(ex, lay, ans(q => q.type === 'tf' ? tfv.map((v, k) => k < n ? v : !v) : null)).raw, pts * 4, 'Phần II đúng ' + n + ' ý');
+  // Mặc định chia đều theo ý: câu 2 điểm, sai 1 ý còn 1,5 điểm
+  const ev = { questions: qs.slice(12, 13), points: { mc: .25, tf: 2, sa: .5 } };
+  assert.equal(grade(ev, [{ qi: 0, order: [0, 1, 2, 3] }], [[true, false, true, true]]).raw, 1.5, 'sai 1 ý trừ 0,5 điểm');
+  assert.equal(grade(ev, [{ qi: 0, order: [0, 1, 2, 3] }], [[true, false, false, true]]).raw, 1, 'sai 2 ý trừ 1 điểm');
+  assert.equal(grade(ev, [{ qi: 0, order: [0, 1, 2, 3] }], [tfv]).raw, 2);
   assert.equal(grade(ex, lay, ans(q => q.type === 'sa' ? '3,5' : null)).raw, 3);
   assert.equal(grade(ex, lay, ans(q => q.type === 'sa' ? '4' : null)).raw, 0);
 }
@@ -53,6 +58,32 @@ assert.equal(r1.result.score, 10);
 assert.equal(r1.result.review, null, 'chưa đủ người thì chưa xem đáp án');
 const b = await call('start', { examId: id, name: 'Trần Thị Bình', cls: '12A1', device: 'device-0001' }); // chung máy vẫn thi được
 assert.equal(b.code, 200);
+// Phần II chia đều theo ý; sửa đáp án hoặc cách tính thì điểm bài đã nộp tự đổi
+{
+  await call('saveClass', { token, cls: 'RS1', students: [{ code: 'R1', name: 'Lê Văn Cảnh' }] });
+  await call('saveClassSubjects', { token, cls: 'RS1', subjects: ['Tin'] });
+  const qz = [{ type: 'tf', q: 'q', items: [true, false, true, false].map((v, k) => ({ t: 'ý' + k, v })) }];
+  const base = { title: 'RS', subject: 'Tin', questions: qz, open: true, classes: ['RS1'], duration: 10, showAnswers: 'all', points: { mc: .25, tf: 2, sa: .25 } };
+  const ex = await call('saveExam', { token, exam: base }); assert.equal(ex.code, 200, JSON.stringify(ex));
+  const st = await call('start', { examId: ex.id, name: 'Lê Văn Cảnh', cls: 'RS1', device: 'device-rs1' });
+  assert.equal(st.code, 200, JSON.stringify(st));
+  const mine = st.questions[0].items.map(t => ['ý0', 'ý2'].includes(t)); // làm đúng cả 4 ý theo đáp án gốc
+  const wrong = st.questions[0].items.map((t, k) => t === 'ý3' ? !mine[k] : mine[k]); // sai đúng 1 ý (ý 4)
+  await call('submit', { examId: ex.id, attemptId: st.attemptId, key: st.key, answers: [wrong] });
+  const sc = async () => (await call('results', { token, id: ex.id })).rows.find(r => r.name === 'Lê Văn Cảnh').score;
+  assert.equal(await sc(), 7.5, 'câu 2 điểm sai 1 ý chỉ mất 0,5 điểm');
+  // Giáo viên sửa đáp án ý 4 thành Đúng: bài đã nộp tự chấm lại
+  const fixed = [{ ...qz[0], items: qz[0].items.map((x, k) => k === 3 ? { ...x, v: true } : x) }];
+  const sv = await call('saveExam', { token, exam: { ...base, id: ex.id, questions: fixed } });
+  assert.equal(sv.code, 200, JSON.stringify(sv)); assert.equal(sv.rescored.changed, 1);
+  assert.equal(await sc(), 10, 'sửa đáp án thì điểm tự đổi');
+  // Đổi sang thang đề 2025: đúng 3 ý = 50%
+  await call('saveExam', { token, exam: { ...base, id: ex.id, questions: qz, tfMode: 'official' } });
+  assert.equal(await sc(), 5, 'thang 2025: đúng 3/4 ý = 50% điểm câu');
+  // Thêm ý mới khi đã có bài làm thì bị chặn
+  const more = [{ ...qz[0], items: [...qz[0].items, { t: 'ý5', v: true }] }];
+  assert.equal((await call('saveExam', { token, exam: { ...base, id: ex.id, questions: more } })).code, 400);
+}
 assert.equal((await call('submit', { examId: id, attemptId: b.attemptId, key: b.key, answers: [] })).result.score, 0);
 assert.ok((await call('resume', { examId: id, attemptId: a.attemptId, key: a.key })).result.review);
 assert.equal((await call('results', { token, id })).rows.length, 2);
