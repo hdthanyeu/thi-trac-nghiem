@@ -9,16 +9,18 @@ await import('./public/parser.js');
   const qs = [...Array(12)].map(() => ({ type: 'mc', q: 'q', opts: ['a', 'b', 'c', 'd'], ans: 1 })), tfv = [true, false, true, false];
   for (let i = 0; i < 4; i++) qs.push({ type: 'tf', q: 'q', items: tfv.map((v, k) => ({ t: 'x' + k, v })) });
   for (let i = 0; i < 6; i++) qs.push({ type: 'sa', q: 'q', ans: '3,5|3.50' });
-  const ex = { questions: qs, points: { mc: .25, tf: 1, sa: .5 }, tfMode: 'official' }, lay = qs.map((q, qi) => ({ qi, order: q.type === 'sa' ? [] : [0, 1, 2, 3] }));
+  const ex = { questions: qs, points: { mc: .25, tf: 1, sa: .5 }, tfPts: [.1, .25, .5, 1] }, lay = qs.map((q, qi) => ({ qi, order: q.type === 'sa' ? [] : [0, 1, 2, 3] }));
   const ans = f => lay.map(({ qi }) => f(qs[qi]));
   assert.equal(grade(ex, lay, ans(q => q.type === 'mc' ? 1 : q.type === 'tf' ? tfv : '3.5')).score, 10);
   assert.equal(grade(ex, lay, []).score, 0);
   for (const [n, pts] of [[1, .1], [2, .25], [3, .5], [4, 1]]) assert.equal(grade(ex, lay, ans(q => q.type === 'tf' ? tfv.map((v, k) => k < n ? v : !v) : null)).raw, pts * 4, 'Phần II đúng ' + n + ' ý');
   // Mặc định chia đều theo ý: câu 2 điểm, sai 1 ý còn 1,5 điểm
-  const ev = { questions: qs.slice(12, 13), points: { mc: .25, tf: 2, sa: .5 } };
+  const ev = { questions: qs.slice(12, 13), points: { mc: .25, tf: 2, sa: .5 } }; // chưa nhập bốn mức: chia đều
   assert.equal(grade(ev, [{ qi: 0, order: [0, 1, 2, 3] }], [[true, false, true, true]]).raw, 1.5, 'sai 1 ý trừ 0,5 điểm');
   assert.equal(grade(ev, [{ qi: 0, order: [0, 1, 2, 3] }], [[true, false, false, true]]).raw, 1, 'sai 2 ý trừ 1 điểm');
   assert.equal(grade(ev, [{ qi: 0, order: [0, 1, 2, 3] }], [tfv]).raw, 2);
+  const own = { questions: qs.slice(12, 13), points: { mc: .25, tf: 2, sa: .5 }, tfPts: [.3, .7, 1.5, 2] };
+  for (const [n, v] of [[0, 0], [1, .3], [2, .7], [3, 1.5], [4, 2]]) assert.equal(grade(own, [{ qi: 0, order: [0, 1, 2, 3] }], [tfv.map((x, k) => k < n ? x : !x)]).raw, v, 'bốn mức tự nhập: đúng ' + n + ' ý');
   assert.equal(grade(ex, lay, ans(q => q.type === 'sa' ? '3,5' : null)).raw, 3);
   assert.equal(grade(ex, lay, ans(q => q.type === 'sa' ? '4' : null)).raw, 0);
 }
@@ -78,8 +80,12 @@ assert.equal(b.code, 200);
   assert.equal(sv.code, 200, JSON.stringify(sv)); assert.equal(sv.rescored.changed, 1);
   assert.equal(await sc(), 10, 'sửa đáp án thì điểm tự đổi');
   // Đổi sang thang đề 2025: đúng 3 ý = 50%
-  await call('saveExam', { token, exam: { ...base, id: ex.id, questions: qz, tfMode: 'official' } });
+  await call('saveExam', { token, exam: { ...base, id: ex.id, questions: qz, tfPts: [.2, .5, 1, 2] } });
   assert.equal(await sc(), 5, 'thang 2025: đúng 3/4 ý = 50% điểm câu');
+  // Giáo viên tự nhập bốn mức điểm: đúng 3 ý được 1,8/2 điểm
+  const cs = await call('saveExam', { token, exam: { ...base, id: ex.id, questions: qz, tfPts: [.5, 1, 1.8, 2] } });
+  assert.equal(cs.rescored.changed, 1); assert.equal(await sc(), 9, 'đúng 3 ý được 1,8 điểm của câu 2 điểm');
+  assert.equal((await call('getExam', { token, id: ex.id })).exam.points.tf, 2);
   // Thêm ý mới khi đã có bài làm thì bị chặn
   const more = [{ ...qz[0], items: [...qz[0].items, { t: 'ý5', v: true }] }];
   assert.equal((await call('saveExam', { token, exam: { ...base, id: ex.id, questions: more } })).code, 400);

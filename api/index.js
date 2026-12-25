@@ -2,7 +2,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { createHash, createHmac, randomUUID, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import '../public/parser.js';
 import { redis, getH, setH, allH, pipe } from '../lib/store.js';
-import { makeLayout, drawCounts, publicQuestions, grade, review } from '../lib/exam.js';
+import { makeLayout, drawCounts, publicQuestions, grade, review, tfTable } from '../lib/exam.js';
 import { runOne, gradeProblem, JudgeError } from '../lib/judge.js';
 
 class Fail extends Error { constructor(m, code = 400) { super(m); this.code = code; } }
@@ -189,8 +189,10 @@ function subRows(exam, att, res) {
       score: d?.weight ? +(pts * d.earned / d.weight).toFixed(2) : 0, max: pts, passed: d?.passed ?? 0, total: d?.total ?? 0 };
   }).filter(Boolean);
 }
+// Bốn mức điểm Phần II (đúng 1/2/3/4 ý); thiếu hoặc sai thì để trống để dùng cách tính cũ
+const tfFields = e => { const t = Array.isArray(e.tfPts) ? e.tfPts.map(v => v === '' || v == null ? NaN : Number(v)) : null; return t && t.length === 4 && t.every(v => Number.isFinite(v) && v >= 0 && v <= 100) && Math.max(...t) > 0 ? { tfPts: t } : {}; };
 // Chấm lại điểm các bài trắc nghiệm đã nộp theo đáp án, điểm và cách tính hiện tại (bài giáo viên đã sửa điểm tay thì giữ nguyên)
-const scoreSig = e => createHash('md5').update(JSON.stringify([e.points, e.tfMode === 'official' ? 'o' : 'e', (e.questions || []).map(q => [q.type, q.ans, q.opts?.length, q.items?.map(i => i.v)])])).digest('hex').slice(0, 12);
+const scoreSig = e => createHash('md5').update(JSON.stringify([e.points, tfTable(e), (e.questions || []).map(q => [q.type, q.ans, q.opts?.length, q.items?.map(i => i.v)])])).digest('hex').slice(0, 12);
 const sameShape = (a, b) => a.length === b.length && a.every((q, i) => q.type === b[i].type && (q.opts?.length || 0) === (b[i].opts?.length || 0) && (q.items?.length || 0) === (b[i].items?.length || 0));
 async function rescoreExam(exam, att, res) {
   const sig = scoreSig(exam); let total = 0, changed = 0;
@@ -981,8 +983,8 @@ const admin = {
       shuffleQ: !!e.shuffleQ, shuffleA: !!e.shuffleA, monitor: e.mode !== 'practice' && !!e.monitor, allowPhone: e.allowPhone !== false,
       showAnswers: ['now', 'never', 'all'].includes(e.showAnswers) ? e.showAnswers : 'never',
       opensAt: num(e.opensAt, 0), closesAt: num(e.closesAt, 0),
-      pick: { mc: count(e.pick?.mc), tf: count(e.pick?.tf), sa: count(e.pick?.sa) }, maxViolations: count(e.maxViolations) ?? 2, tabKick: e.tabKick === true, tfMode: e.tfMode === 'official' ? 'official' : 'even',
-      points: { mc: num(e.points?.mc, .25), tf: num(e.points?.tf, 1), sa: num(e.points?.sa, .25) },
+      pick: { mc: count(e.pick?.mc), tf: count(e.pick?.tf), sa: count(e.pick?.sa) }, maxViolations: count(e.maxViolations) ?? 2, tabKick: e.tabKick === true, ...tfFields(e),
+      points: { mc: num(e.points?.mc, .25), tf: tfFields(e).tfPts ? Math.max(...tfFields(e).tfPts) : num(e.points?.tf, 1), sa: num(e.points?.sa, .25) },
       questions: e.questions, images: e.images || {} };
     need(total(out), 'Số câu mỗi phần đang bằng 0 hết. Hãy nhập lại.');
     // Vừa mở đề kiểm tra: chờ đến giờ hoặc chờ giáo viên bấm bắt đầu

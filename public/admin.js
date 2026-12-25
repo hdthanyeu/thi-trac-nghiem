@@ -270,6 +270,8 @@ function quizView(quiz, images) {
     : `<div class="opt ok">Đáp án: ${esc(q.ans)}</div>`}${explainHtml(q.explain, images)}</div>`).join('');
 }
 
+// Điểm cả câu Phần II khi đúng 1/2/3/4 ý (giống máy chủ): đề cũ chưa nhập thì suy từ điểm câu
+function tfT(x) { const t = x.tfPts; if (Array.isArray(t) && t.length === 4) return t; const f = Number(x.points?.tf ?? 1); return (x.tfMode === 'official' ? [.1, .25, .5, 1] : [.25, .5, .75, 1]).map(r => +(f * r).toFixed(4)); }
 function edit(e) {
   clearInterval(poll);
   const x = e || { mode: 'exam', duration: 45, classes: [], shuffleQ: true, shuffleA: true, monitor: true, allowPhone: true, lobby: true, showAnswers: 'all', points: { mc: .25, tf: 1, sa: .25 }, images: {} };
@@ -286,9 +288,10 @@ function edit(e) {
     <label>Mở lúc (bỏ trống nếu không hẹn)<input type="datetime-local" id="opensAt" value="${local(x.opensAt)}"></label>
     <label>Đóng lúc<input type="datetime-local" id="closesAt" value="${local(x.closesAt)}"></label>
     <label>Điểm mỗi câu Phần I<input type="number" step="0.05" id="pmc" value="${x.points.mc}"></label>
-    <label>Điểm mỗi câu Phần II<input type="number" step="0.05" id="ptf" value="${x.points.tf}"></label>
     <label>Điểm mỗi câu Phần III (Toán: 0.5)<input type="number" step="0.05" id="psa" value="${x.points.sa}"></label></div>
-    <label>Cách tính điểm Phần II<select id="tfMode"><option value="even" ${x.tfMode === 'official' ? '' : 'selected'}>Chia đều theo ý (4 ý, sai 1 ý trừ 1/4 điểm câu)</option><option value="official" ${x.tfMode === 'official' ? 'selected' : ''}>Thang đề từ 2025 (đúng 1/2/3/4 ý = 10%/25%/50%/100%)</option></select></label>
+    <p><b>Điểm Phần II</b> <span class="muted">(điểm của cả câu có 4 ý, tuỳ theo số ý học sinh trả lời đúng)</span></p><div class="grid">
+    ${[1, 2, 3, 4].map(k => `<label>Đúng ${k} ý<input type="number" min="0" step="0.05" id="tf${k}" value="${tfT(x)[k - 1]}"></label>`).join('')}</div>
+    <p class="muted">Điền nhanh theo điểm đúng 4 ý: <button type="button" class="alt" id="tfEven">Chia đều (25-50-75-100%)</button> <button type="button" class="alt" id="tf25">Thang 2025 (10-25-50-100%)</button></p>
     <p><b>Số câu mỗi học sinh làm</b> <span class="muted">(rút ngẫu nhiên từ ngân hàng đề; để trống = lấy tất cả, 0 = bỏ phần đó)</span></p><div class="grid">
     ${[['mc', 'I'], ['tf', 'II'], ['sa', 'III']].map(([t, r]) => `<label>Số câu Phần ${r}<input type="number" min="0" step="1" id="n${t}" value="${pick[t] ?? ''}" placeholder="Tất cả"></label>`).join('')}
     <label>Rời màn hình mấy lần thì tự thu bài (0 = không thu)<input type="number" min="0" step="1" id="maxVio" value="${x.maxViolations ?? 2}"></label>
@@ -318,6 +321,8 @@ function edit(e) {
     return p;
   };
   $('#prev').onclick = preview;
+  const fillTf = r => { const m = Number($('#tf4').value) || 1; r.forEach((v, k) => $('#tf' + (k + 1)).value = +(m * v).toFixed(4)); };
+  $('#tfEven').onclick = () => fillTf([.25, .5, .75, 1]); $('#tf25').onclick = () => fillTf([.1, .25, .5, 1]);
   for (const t of ['mc', 'tf', 'sa']) $('#n' + t).onchange = () => $('#text').value && preview();
   $('#save').onclick = guard(async () => {
     const p = preview();
@@ -326,8 +331,8 @@ function edit(e) {
     const used = JSON.stringify(p.questions), time = id => $(id).value ? new Date($(id).value).getTime() : 0;
     const exam = { id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, mode: $('#mode').value, duration: $('#duration').value,
       showAnswers: $('#showAnswers').value, opensAt: time('#opensAt'), closesAt: time('#closesAt'),
-      pick: { mc: $('#nmc').value, tf: $('#ntf').value, sa: $('#nsa').value }, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked, tfMode: $('#tfMode').value,
-      points: { mc: $('#pmc').value, tf: $('#ptf').value, sa: $('#psa').value }, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value),
+      pick: { mc: $('#nmc').value, tf: $('#ntf').value, sa: $('#nsa').value }, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked,
+      points: { mc: $('#pmc').value, tf: $('#tf4').value, sa: $('#psa').value }, tfPts: [1, 2, 3, 4].map(k => $('#tf' + k).value), classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value),
       shuffleQ: $('#shuffleQ').checked, shuffleA: $('#shuffleA').checked, monitor: $('#monitor').checked, allowPhone: $('#allowPhone').checked, lobby: x.lobby !== false, open: !!x.open,
       questions: p.questions, images: Object.fromEntries(Object.entries(images).filter(([k]) => used.includes(`[[img:${k}]]`))) };
     if (JSON.stringify(exam).length > 900000) return alert('Đề quá nặng (nhiều ảnh). Hãy giảm số ảnh hoặc tách đề.');
