@@ -169,7 +169,7 @@ function editCode(e) {
     app.innerHTML = `<div class="card"><h2>${e ? 'Sửa đề lập trình' : 'Tạo đề lập trình'}</h2><div class="grid">
       <label>Loại đề<select id="mode"><option value="exam" ${x.mode !== 'practice' ? 'selected' : ''}>Kiểm tra (nộp một lần, có giám sát)</option><option value="practice" ${x.mode === 'practice' ? 'selected' : ''}>Ôn tập (học sinh nộp bao nhiêu lần cũng được, chấm ngay)</option></select></label>
       <label>Tên đề<input id="title" value="${esc(x.title || '')}"></label>
-      ${compSel(x.comp)}
+      ${compSel(x)}
       <label>Môn<input id="subject" list="sj" value="${esc(x.subject || '')}"><datalist id="sj">${(data.catalog || []).map(m => `<option value="${esc(m)}">`).join('')}</datalist></label>
       ${groupSelects(x)}
       <label>Thời gian (phút, 0 = không giới hạn)<input type="number" min="0" id="duration" value="${x.duration}"></label>
@@ -188,7 +188,7 @@ function editCode(e) {
   };
   const grab = () => {
     // Lưu lại những gì đang gõ trước khi vẽ lại giao diện
-    if ($('#title')) Object.assign(x, { program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked, comp: $('#comp').value,
+    if ($('#title')) Object.assign(x, { program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked, comps: compRead(),
       opensAt: $('#opensAt').value ? new Date($('#opensAt').value).getTime() : 0, closesAt: $('#closesAt').value ? new Date($('#closesAt').value).getTime() : 0,
       monitor: $('#monitor').checked, shareCode: $('#shareCode').checked, allowRedo: $('#allowRedo').checked, publish: $('#publish').checked, showTests: $('#showTests').checked, mode: $('#mode').value, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value) });
     problems.forEach((p, i) => {
@@ -289,7 +289,7 @@ function editCode(e) {
     $('#save').onclick = guard(async () => {
       grab();
       const time = id => $(id).value ? new Date($(id).value).getTime() : 0;
-      const exam = { id: x.id, kind: 'code', program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked, comp: $('#comp').value,
+      const exam = { id: x.id, kind: 'code', program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked, comps: compRead(),
         opensAt: time('#opensAt'), closesAt: time('#closesAt'), monitor: $('#monitor').checked, shareCode: $('#shareCode').checked, allowRedo: $('#allowRedo').checked, publish: $('#publish').checked, showTests: $('#showTests').checked, mode: $('#mode').value, lobby: x.lobby !== false, open: !!x.open,
         classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), problems };
       // Mỗi bài tải bộ test lên riêng (chỉ bài nào có thay đổi), rồi mới lưu đề nên không bị giới hạn dung lượng
