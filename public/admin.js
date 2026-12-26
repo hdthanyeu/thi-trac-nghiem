@@ -87,6 +87,8 @@ async function keyPage(id) {
   $('#ksave').onclick = save; $('#ksave2').onclick = save;
 }
 
+const compSel = v => `<label>Miền năng lực số<select id="comp"><option value="">Không tính vào biểu đồ</option>${COMP.map((n, i) => `<option value="${i}" ${v === i ? 'selected' : ''}>${i + 1}. ${n}</option>`).join('')}</select></label>`;
+
 function toText(e) {
   return e.questions.map((q, i) => `Câu ${i + 1}. ${q.q}\n` + (q.type === 'mc' ? q.opts.map((o, k) => `${k === q.ans ? '*' : ''}${'ABCD'[k]}. ${o}`).join('\n')
     : q.type === 'tf' ? q.items.map((x, k) => `${x.v ? '*' : ''}${'abcd'[k]}) ${x.t}${x.ex ? ` [Đáp án: ${x.v ? 'ĐÚNG' : 'SAI'} (${x.ex})]` : ''}`).join('\n') : `Đáp án: ${q.ans}`) + (q.explain ? '\nGiải thích: ' + q.explain : '') + (q.type === 'tf' && !q.items.some(x => x.v) ? '\nĐáp án: ' + 'S'.repeat(q.items.length) : '')).join('\n\n');
@@ -313,6 +315,7 @@ function edit(e) {
   const chk = (id, on, label) => `<label><input type="checkbox" id="${id}" ${on ? 'checked' : ''}>${label}</label>`;
   app.innerHTML = `<div class="card"><h2>${e ? 'Sửa đề' : 'Tạo đề mới'}</h2><div class="grid">
     <label>Tên đề<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" list="sj" value="${esc(x.subject || '')}"><datalist id="sj">${(data.catalog || []).map(m => `<option value="${esc(m)}">`).join('')}</datalist></label>${groupSelects(x)}
+    ${compSel(x.comp)}
     <label>Loại<select id="mode">${opt('exam', x.mode, 'Kiểm tra')}${opt('practice', x.mode, 'Ôn tập (làm nhiều lần, xem đáp án)')}</select></label>
     <label>Thời gian (phút, 0 = không giới hạn)<input type="number" min="0" id="duration" value="${x.duration}"></label>
     <label>Xem đáp án<select id="showAnswers">${opt('now', x.showAnswers, 'Cho xem ngay khi nộp')}${opt('never', x.showAnswers, 'Không cho xem')}${opt('all', x.showAnswers, 'Cho xem khi tất cả thi xong')}</select></label>
@@ -362,7 +365,7 @@ function edit(e) {
     const used = JSON.stringify(p.questions), time = id => $(id).value ? new Date($(id).value).getTime() : 0;
     const exam = { id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, mode: $('#mode').value, duration: $('#duration').value,
       showAnswers: $('#showAnswers').value, opensAt: time('#opensAt'), closesAt: time('#closesAt'),
-      pick: { mc: $('#nmc').value, tf: $('#ntf').value, sa: $('#nsa').value }, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked,
+      pick: { mc: $('#nmc').value, tf: $('#ntf').value, sa: $('#nsa').value }, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked, comp: $('#comp').value,
       points: { mc: $('#pmc').value, tf: $('#tf4').value, sa: $('#psa').value }, tfPts: [1, 2, 3, 4].map(k => $('#tf' + k).value), classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value),
       shuffleQ: $('#shuffleQ').checked, shuffleA: $('#shuffleA').checked, monitor: $('#monitor').checked, allowPhone: $('#allowPhone').checked, lobby: x.lobby !== false, open: !!x.open,
       questions: p.questions, images: Object.fromEntries(Object.entries(images).filter(([k]) => used.includes(`[[img:${k}]]`))) };
@@ -523,7 +526,7 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
   let html = x.html || '', quiz = x.quiz || [], points = x.points, errors = [], slides = x.slides || [];
   app.innerHTML = `<div class="card"><h2>${x.id ? 'Sửa tài liệu' : 'Thêm tài liệu ôn tập'}</h2><div class="grid">
     <label>Tên bài<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" list="sj" value="${esc(x.subject || '')}"><datalist id="sj">${(data.catalog || []).map(m => `<option value="${esc(m)}">`).join('')}</datalist></label>
-    <label>Mục hiển thị cho học sinh<select id="topic"><option value="">Ôn tập (theo chương trình, khối)</option><option value="ai" ${x.topic === 'ai' ? 'selected' : ''}>🤖 Học AI</option></select></label>${groupSelects(x)}</div>
+    <label>Mục hiển thị cho học sinh<select id="topic"><option value="">Ôn tập (theo chương trình, khối)</option><option value="ai" ${x.topic === 'ai' ? 'selected' : ''}>🤖 Học AI</option></select></label>${compSel(x.comp)}${groupSelects(x)}</div>
     <div class="card"><h3>🎞 Bài giảng trình chiếu (PowerPoint .ppt / .pptx)</h3>
     <p class="muted">Bài giảng được chiếu <b>đúng như tệp gốc</b> (giữ hiệu ứng, chuyển slide, âm thanh) bằng PowerPoint trực tuyến. Có 3 cách, chỉ cần làm một:<br>
     <b>1. Bài giảng chạy ngay trên trang web (nên dùng):</b> gửi tệp .ppt/.pptx cho Claude, bài được chuyển thành ảnh từng slide và đặt vào thư mục <code>public/bai-giang</code>. Ở đây chỉ cần gõ <b>tên bài</b>, ví dụ <code>bai-a1-du-lieu-thong-tin</code>. Học sinh xem trong trang với nút Lùi, Tiến, Toàn màn hình, Thoát (không hiện thanh của Google). Hiệu ứng động không có.<br><b>2. Liên kết Google Trình chiếu:</b> mở bài trong Google Slides → Tệp → Chia sẻ → "Bất kỳ ai có đường liên kết đều xem được" → dán liên kết.<br>
@@ -544,7 +547,7 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     <button class="alt" id="prev">Xem trước</button><button id="save">Lưu tài liệu</button></div><div id="preview"></div>`;
   const read = () => ({ id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, text: $('#text').value,
     classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), published: $('#pub').checked,
-    html, quiz, points, slides, embed: embedUrl($('#embed').value), embedRaw: $('#embed').value.trim(), topic: $('#topic').value, readMinutes: $('#mins').value, shuffle: $('#mix').checked,
+    html, quiz, points, slides, embed: embedUrl($('#embed').value), embedRaw: $('#embed').value.trim(), topic: $('#topic').value, comp: $('#comp').value, readMinutes: $('#mins').value, shuffle: $('#mix').checked,
     videos: $('#videos').value.split(/\s+/).filter(Boolean),
     images: Object.fromEntries(Object.entries(images).filter(([k]) => ($('#text').value + html + JSON.stringify(quiz) + JSON.stringify(slides)).includes(`[[img:${k}]]`))) });
   const info = () => {

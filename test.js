@@ -96,6 +96,32 @@ assert.equal(b.code, 200);
   const more = [{ ...qz[0], items: [...qz[0].items, { t: 'ý5', v: true }] }];
   assert.equal((await call('saveExam', { token, exam: { ...base, id: ex.id, questions: more } })).code, 400);
 }
+// Năng lực số: đề gắn miền, tuân thủ quy định, nhập điểm cả lớp
+{
+  await call('saveClass', { token, cls: 'CP1', students: [{ code: 'C1', name: 'Phạm Văn Cường' }, { code: 'C2', name: 'Đỗ Thị Dung' }] });
+  await call('saveClassSubjects', { token, cls: 'CP1', subjects: ['Tin'] });
+  const qs = [{ type: 'mc', q: 'q1', opts: ['a', 'b', 'c', 'd'], ans: 0 }];
+  const ex = await call('saveExam', { token, exam: { title: 'CP', subject: 'Tin', questions: qs, open: true, classes: ['CP1'], duration: 10, comp: 2, lobby: false, monitor: true, points: { mc: .25, tf: 1, sa: .25 } } });
+  assert.equal(ex.code, 200, JSON.stringify(ex));
+  assert.equal((await call('getExam', { token, id: ex.id })).exam.comp, 2);
+  const st = await call('start', { examId: ex.id, name: 'Phạm Văn Cường', cls: 'CP1', device: 'device-cp1' });
+  assert.equal(st.code, 200, JSON.stringify(st));
+  const right = st.questions[0].opts.indexOf('a');
+  await call('submit', { examId: ex.id, attemptId: st.attemptId, key: st.key, answers: [right] });
+  const row = async () => (await call('competency', { token })).students.find(x => x.code === 'C1' && x.cls === 'CP1').periods[0];
+  let p0 = await row();
+  assert.equal(p0.auto[2], 10, 'đề gắn miền Sáng tạo nội dung số: điểm đề vào miền 3');
+  assert.equal(p0.auto[3], 10, 'không rời màn hình: miền An toàn đạt 10');
+  assert.equal(p0.src[2], 1);
+  assert.equal(p0.auto[1], null, 'miền chưa có nguồn thì để trống');
+  const bk = await call('saveCompBulk', { token, cls: 'CP1', period: 0, rows: [{ code: 'C1', scores: [8, 7, null, null, null, 6] }, { code: 'C2', scores: [9, 9, 9, 9, 9, 9] }, { code: 'XX', scores: [1, 1, 1, 1, 1, 1] }] });
+  assert.equal(bk.saved, 2);
+  p0 = await row(); assert.deepEqual(p0.manual, [8, 7, null, null, null, 6]);
+  assert.equal((await call('saveCompBulk', { token, cls: 'CP1', period: 0, rows: [{ code: 'C1', scores: [8, 7, null, null, null, 6] }] })).saved, 0, 'không đổi thì không ghi');
+  assert.equal((await call('saveCompBulk', { token, cls: 'CP1', period: 0, rows: [{ code: 'C1', scores: [11, 0, 0, 0, 0, 0] }] })).code, 400);
+  assert.equal((await call('saveExam', { token, exam: { id: ex.id, title: 'CP', subject: 'Tin', questions: qs, classes: ['CP1'], duration: 10, comp: 9, points: { mc: .25, tf: 1, sa: .25 } } })).code, 200);
+  assert.equal((await call('getExam', { token, id: ex.id })).exam.comp, null, 'miền không hợp lệ thì bỏ');
+}
 assert.equal((await call('submit', { examId: id, attemptId: b.attemptId, key: b.key, answers: [] })).result.score, 0);
 assert.ok((await call('resume', { examId: id, attemptId: a.attemptId, key: a.key })).result.review);
 assert.equal((await call('results', { token, id })).rows.length, 2);

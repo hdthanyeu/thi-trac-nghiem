@@ -31,7 +31,7 @@ async function checkAdmin(token) {
   need(t && t.active !== false, 'Tài khoản không còn hiệu lực. Vui lòng đăng nhập lại.', 401);
   return { admin: false, user, name: t.name || user, classes: t.classes || [] };
 }
-const TEACHER_ACTIONS = new Set(['overview', 'getExam', 'getTests', 'saveExam', 'setKey', 'putTests', 'uploadPage', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'snapshots', 'forceSubmit', 'allowRetake', 'gradeCode', 'saveClass', 'saveClassSubjects', 'putTestPart', 'commitTests', 'changePassword', 'me', 'competency', 'saveCompetency']);
+const TEACHER_ACTIONS = new Set(['overview', 'getExam', 'getTests', 'saveExam', 'setKey', 'putTests', 'uploadPage', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'snapshots', 'forceSubmit', 'allowRetake', 'gradeCode', 'saveClass', 'saveClassSubjects', 'putTestPart', 'commitTests', 'changePassword', 'me', 'competency', 'saveCompetency', 'saveCompBulk']);
 const EXAM_ACTIONS = new Set(['getExam', 'getTests', 'setKey', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'forceSubmit', 'allowRetake', 'gradeCode']);
 const canExam = (who, e) => who.admin || (!!e && (e.classes || []).length > 0 && e.classes.every(c => who.classes.includes(c)));
 
@@ -192,6 +192,7 @@ function subRows(exam, att, res) {
 // Bốn mức điểm Phần II (đúng 1/2/3/4 ý); thiếu hoặc sai thì để trống để dùng cách tính cũ
 const tfFields = e => { const t = Array.isArray(e.tfPts) ? e.tfPts.map(v => v === '' || v == null ? NaN : Number(v)) : null; return t && t.length === 4 && t.every(v => Number.isFinite(v) && v >= 0 && v <= 100) && Math.max(...t) > 0 ? { tfPts: t } : {}; };
 // Chấm lại điểm các bài trắc nghiệm đã nộp theo đáp án, điểm và cách tính hiện tại (bài giáo viên đã sửa điểm tay thì giữ nguyên)
+const compOf = v => v === '' || v == null || !Number.isInteger(Number(v)) || Number(v) < 0 || Number(v) > 5 ? null : Number(v);
 const scoreSig = e => createHash('md5').update(JSON.stringify([e.points, tfTable(e), (e.questions || []).map(q => [q.type, q.ans, q.opts?.length, q.items?.map(i => i.v)])])).digest('hex').slice(0, 12);
 const sameShape = (a, b) => a.length === b.length && a.every((q, i) => q.type === b[i].type && (q.opts?.length || 0) === (b[i].opts?.length || 0) && (q.items?.length || 0) === (b[i].items?.length || 0));
 async function rescoreExam(exam, att, res) {
@@ -754,7 +755,7 @@ async function saveCodeExam(e) {
     title: String(e.title).trim(), subject: String(e.subject || ''), ...groupOf(e), mode: e.mode === 'practice' ? 'practice' : 'exam',
     duration: e.mode === 'practice' ? 0 : num(e.duration, 45, 0, 600), classes: (e.classes || []).map(String), open: !!e.open, lobby: e.mode !== 'practice' && e.lobby !== false,
     scoring: 'sum', publish: e.publish === true, showTests: e.showTests === true, shareCode: e.shareCode === true, allowRedo: e.allowRedo === true, monitor: e.mode !== 'practice' && !!e.monitor, allowPhone: false, showAnswers: 'never', opensAt: num(e.opensAt, 0, 0, 1e15), closesAt: num(e.closesAt, 0, 0, 1e15),
-    maxViolations: count(e.maxViolations) ?? 2, tabKick: e.tabKick === true, problems, questions: [], images: {}, points: { mc: 0, tf: 0, sa: 0 }, pick: {} };
+    maxViolations: count(e.maxViolations) ?? 2, tabKick: e.tabKick === true, comp: compOf(e.comp), problems, questions: [], images: {}, points: { mc: 0, tf: 0, sa: 0 }, pick: {} };
   out.hold = lobbyOn(out) && (out.open && !old?.open ? true : !!old?.hold);
   if (out.open && !old?.open && out.opensAt && out.opensAt < Date.now() - 12 * 3600000) out.opensAt = 0;
   await setH('exams', out.id, out);
@@ -769,25 +770,29 @@ async function saveCodeExam(e) {
 }
 
 // ---- Năng lực số: 6 miền theo Thông tư 02/2025/TT-BGDĐT, hai đợt đánh giá (đầu kỳ, cuối kỳ) ----
-// Chỉ hai miền tính được từ dữ liệu trên web; các miền còn lại giáo viên chấm theo phiếu quan sát
+// Điểm tự tính từ dữ liệu trên web (bài ôn, đề gắn miền, đề lập trình, tuân thủ quy định thi); giáo viên có thể chấm bổ sung theo phiếu quan sát
 async function competencyData(who) {
   let [classes, exams, lessons, manual, set] = await Promise.all([allH('classes'), allH('exams'), allH('lessons'), allH('comp'), getH('settings', 'compsplit')]);
   if (!who.admin) classes = Object.fromEntries(Object.entries(classes).filter(([c]) => who.classes.includes(c)));
   const split = Number(set) || 0, periodOf = at => split && at >= split ? 1 : 0;
-  const blank = () => ({ passed: 0, total: 0, exams: 0, best: {}, tries: 0, violations: 0, verdicts: { WA: 0, TLE: 0, RE: 0, CE: 0 } });
+  const blank = () => ({ pool: {}, mc: [], exams: 0, passed: 0, total: 0, best: {}, tries: 0, violations: 0, mon: 0, verdicts: { WA: 0, TLE: 0, RE: 0, CE: 0 } });
   const data = new Map();
   for (const [cls, list] of Object.entries(classes)) for (const s of list) data.set(norm(cls) + '|' + s.code, { cls, code: s.code, name: s.name, p: [blank(), blank()] });
   await Promise.all(Object.values(exams).map(async e => {
     const [att, res, vio] = await Promise.all([allH('att:' + e.id), allH('res:' + e.id), allH('vio:' + e.id)]);
+    const tag = compOf(e.comp);
     for (const a of Object.values(att)) {
       const st = data.get(a.sKey); if (!st) continue;
       const r = res[a.id], x = st.p[periodOf(a.startedAt)];
-      x.violations += Number(vio[a.id]) || 0;
-      // Bài đang chờ chấm chưa được tính
-      if (!isCode(e) || !r || r.pending || !r.detail) continue;
+      x.violations += Number(vio[a.id]) || 0; if (e.monitor) x.mon++;
+      if (!r || r.pending) continue;
+      // Đề trắc nghiệm: chỉ tính khi giáo viên gắn đề vào một miền năng lực
+      if (!isCode(e)) { if (tag != null && Number.isFinite(r.score)) x.mc.push([tag, r.score]); continue; }
+      if (!r.detail) continue;
       x.exams++;
+      const d0 = tag ?? 4, pl = x.pool[d0] ||= { passed: 0, total: 0 };
       for (const d of r.detail) {
-        x.passed += d.passed || 0; x.total += d.total || 0;
+        x.passed += d.passed || 0; x.total += d.total || 0; pl.passed += d.passed || 0; pl.total += d.total || 0;
         if (d.compile) x.verdicts.CE++;
         else for (const t of d.tests || []) if (t.v in x.verdicts) x.verdicts[t.v]++;
       }
@@ -799,13 +804,18 @@ async function competencyData(who) {
       for (const t of list) { const x = st.p[periodOf(t.at)]; x.tries++; x.best[id] = Math.max(x.best[id] ?? 0, t.score); }
     }
   }));
+  // Mỗi miền = trung bình các nguồn: bài ôn gắn miền (mặc định miền 1, bài "Học AI" là miền 6), đề trắc nghiệm gắn miền,
+  // đề lập trình (mặc định miền 5, đạt/tổng test), và với miền An toàn là mức tuân thủ quy định khi thi (mỗi lần rời màn hình trừ 2 điểm)
   const students = [...data].map(([k, st]) => ({ cls: st.cls, code: st.code, name: st.name, periods: st.p.map((x, i) => {
-    const best = Object.values(x.best), auto = [null, null, null, null, null, null];
-    if (best.length) auto[0] = +(best.reduce((a, b) => a + b, 0) / best.length).toFixed(1);
-    if (x.total) auto[4] = +(x.passed / x.total * 10).toFixed(1);
+    const dom = [[], [], [], [], [], []];
+    for (const [id, sc] of Object.entries(x.best)) { const l = lessons[id]; dom[compOf(l?.comp) ?? (l?.topic === 'ai' ? 5 : 0)].push(sc); }
+    for (const [d, pl] of Object.entries(x.pool)) if (pl.total) dom[d].push(pl.passed / pl.total * 10);
+    for (const [d, sc] of x.mc) dom[d].push(sc);
+    if (x.mon) dom[3].push(Math.max(0, 10 - 2 * x.violations / x.mon));
+    const auto = dom.map(v => v.length ? +(v.reduce((a, b) => a + b, 0) / v.length).toFixed(1) : null);
     const m = manual[k + '|' + i] || {};
-    return { auto, manual: m.scores || [null, null, null, null, null, null], note: m.note || '',
-      evidence: { exams: x.exams, passed: x.passed, total: x.total, lessons: best.length, tries: x.tries, violations: x.violations, ...x.verdicts } };
+    return { auto, src: dom.map(v => v.length), manual: m.scores || [null, null, null, null, null, null], note: m.note || '',
+      evidence: { exams: x.exams, passed: x.passed, total: x.total, lessons: Object.keys(x.best).length, tries: x.tries, violations: x.violations, ...x.verdicts } };
   }) }));
   students.sort((a, b) => a.cls.localeCompare(b.cls, 'vi', { numeric: true }) || a.name.split(' ').pop().localeCompare(b.name.split(' ').pop(), 'vi') || a.name.localeCompare(b.name, 'vi'));
   return { split, students };
@@ -824,6 +834,22 @@ const admin = {
     });
     await setH('comp', norm(cls) + '|' + code + '|' + period, { scores: list, note: String(note || '').slice(0, 1000), by: ctx.who.user, at: Date.now() });
     return {};
+  },
+  // Nhập điểm nhiều học sinh một lần (phiếu quan sát cả lớp)
+  async saveCompBulk({ cls, period, rows }, ctx) {
+    cls = String(cls || '');
+    need(ctx.who.admin || ctx.who.classes.includes(cls), 'Lớp này không được phân công cho thầy/cô.', 403);
+    need((period === 0 || period === 1) && Array.isArray(rows) && rows.length <= 300, 'Dữ liệu chưa hợp lệ.');
+    const codes = new Set(((await getH('classes', cls)) || []).map(s => s.code)), old = await allH('comp');
+    let saved = 0;
+    for (const r of rows) {
+      if (!codes.has(String(r?.code)) || !Array.isArray(r.scores) || r.scores.length !== 6) continue;
+      const scores = r.scores.map(v => { if (v === null || v === '') return null; const n = Number(v); need(n >= 0 && n <= 10, 'Điểm phải từ 0 đến 10.'); return n; });
+      const key = norm(cls) + '|' + r.code + '|' + period, prev = old[key];
+      if (JSON.stringify(prev?.scores || [null, null, null, null, null, null]) === JSON.stringify(scores)) continue;
+      await setH('comp', key, { scores, note: prev?.note || '', by: ctx.who.user, at: Date.now() }); saved++;
+    }
+    return { saved };
   },
   // Mốc chia đợt: dữ liệu từ ngày này trở đi tính cho cuối kỳ (chỉ quản trị đặt)
   async saveCompSplit({ split }) { await setH('settings', 'compsplit', Number(split) > 0 ? Number(split) : 0); return {}; },
@@ -871,7 +897,7 @@ const admin = {
     need(body.length <= 900000, 'Tài liệu quá nặng. Hãy bớt ảnh hoặc tách thành nhiều bài.');
     const meta = { id: old?.id || randomUUID().slice(0, 8), createdAt: old?.createdAt || Date.now(), title: String(l.title).trim().slice(0, 150),
       subject: String(l.subject || '').slice(0, 50), ...groupOf(l), classes: (l.classes || []).map(String), published: !!l.published,
-      topic: l.topic === 'ai' ? 'ai' : '', slideCount: slides.length, deck: !!embed, count: quiz.length, readMinutes: Math.min(Math.max(Number(l.readMinutes) || 0, 0), 180), updatedAt: Date.now() };
+      topic: l.topic === 'ai' ? 'ai' : '', comp: compOf(l.comp), slideCount: slides.length, deck: !!embed, count: quiz.length, readMinutes: Math.min(Math.max(Number(l.readMinutes) || 0, 0), 180), updatedAt: Date.now() };
     await redis('SET', 'lesson:' + meta.id, body);
     await setH('lessons', meta.id, meta);
     // Sửa câu hỏi hoặc đáp án: chấm lại luôn các bài học sinh đã làm
@@ -983,7 +1009,7 @@ const admin = {
       shuffleQ: !!e.shuffleQ, shuffleA: !!e.shuffleA, monitor: e.mode !== 'practice' && !!e.monitor, allowPhone: e.allowPhone !== false,
       showAnswers: ['now', 'never', 'all'].includes(e.showAnswers) ? e.showAnswers : 'never',
       opensAt: num(e.opensAt, 0), closesAt: num(e.closesAt, 0),
-      pick: { mc: count(e.pick?.mc), tf: count(e.pick?.tf), sa: count(e.pick?.sa) }, maxViolations: count(e.maxViolations) ?? 2, tabKick: e.tabKick === true, ...tfFields(e),
+      pick: { mc: count(e.pick?.mc), tf: count(e.pick?.tf), sa: count(e.pick?.sa) }, maxViolations: count(e.maxViolations) ?? 2, tabKick: e.tabKick === true, comp: compOf(e.comp), ...tfFields(e),
       points: { mc: num(e.points?.mc, .25), tf: tfFields(e).tfPts ? Math.max(...tfFields(e).tfPts) : num(e.points?.tf, 1), sa: num(e.points?.sa, .25) },
       questions: e.questions, images: e.images || {} };
     need(total(out), 'Số câu mỗi phần đang bằng 0 hết. Hãy nhập lại.');
